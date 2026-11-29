@@ -21,11 +21,16 @@ function openDb() {
 async function tx(mode, fn) {
   const db = await openDb();
   return new Promise((res, rej) => {
-    const t = db.transaction(STORE, mode);
-    const store = t.objectStore(STORE);
-    const req = fn(store);
-    t.oncomplete = () => { db.close(); res(req ? req.result : undefined); };
-    t.onerror = () => { db.close(); rej(t.error); };
+    let done = false;
+    const fail = e => { if (done) return; done = true; try { db.close(); } catch { } rej(e || new Error('storage')); };
+    try {
+      const t = db.transaction(STORE, mode);
+      const req = fn(t.objectStore(STORE));
+      t.oncomplete = () => { if (done) return; done = true; db.close(); res(req ? req.result : undefined); };
+      t.onerror = () => fail(t.error);
+      // a write cut off at commit time (storage full, the system stopped it) fires "abort", not "error"
+      t.onabort = () => fail(t.error);
+    } catch (e) { fail(e); }
   });
 }
 const get = k => tx('readonly', s => s.get(k));
@@ -40,10 +45,6 @@ async function deriveKek(pass, salt, iter, usages) {
 
 export const isUnlocked = () => !!dataKey;
 export async function exists() { return !!(await get('meta')); }
-export async function lockState() {
-  const m = await get('meta');
-  return { fails: m?.fails || 0, lockUntil: m?.lockUntil || 0 };
-}
 
 export async function create(pass) {
   const salt = rand(16), iv = rand(12);
@@ -99,7 +100,12 @@ export async function openRemembered() {
   const r = await get('remember');
   if (!r || !r.key) return false;
   dataKey = r.key;
-  try { await load(); return true; } catch { dataKey = null; await del('remember'); return false; }
+  try { await load(); return true; } catch (e) {
+    dataKey = null;
+    // only a key that really does not open the data is forgotten; a passing storage error must not sign the user out
+    if (e && e.name === 'OperationError') { await del('remember').catch(() => { }); return false; }
+    throw e;
+  }
 }
 
 export async function load() {
@@ -113,14 +119,27 @@ export async function load() {
 export async function save(obj) {
   if (!dataKey) throw { code: 'locked' };
   const iv = rand(12);
-  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, dataKey, enc.encode(JSON.stringify(obj))));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, dataKey, enc.encode(typeof obj === 'string' ? obj : JSON.stringify(obj))));
   await put('data', { iv, ct, at: Date.now() });
 }
 
+/**
+ * Deletes everything on this device. Resolves 'done', 'blocked' (another tab of the app is open: the deletion finishes
+ * by itself once it closes) or 'failed'. The callers reload in every case, so the app locks again.
+ */
 export function wipe() {
   dataKey = null;
-  try { localStorage.removeItem('stashwise-had-data'); } catch { }
-  return new Promise(res => { const r = indexedDB.deleteDatabase(DB); r.onsuccess = r.onerror = r.onblocked = () => res(); });
+  const clean = () => {
+    try { for (const k of ['stashwise-had-data', 'stashwise-saved-seen', 'stashwise-unsaved']) localStorage.removeItem(k); } catch { }
+    try { if (self.caches) caches.delete('shefa-inbox'); } catch { }
+  };
+  return new Promise(res => {
+    const r = indexedDB.deleteDatabase(DB);
+    let t = null;
+    r.onsuccess = () => { clearTimeout(t); clean(); res('done'); };
+    r.onerror = () => { clearTimeout(t); res('failed'); };
+    r.onblocked = () => { t = setTimeout(() => res('blocked'), 3000); };
+  });
 }
 
 /* ---- encrypted backup file (to move data between devices) ---- */

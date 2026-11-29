@@ -13,7 +13,7 @@ const tx = [
   { date: '2026-11-05', merchant: 'פז', amount: 500, kind: 'expense', category: 'other' },
   { date: '2026-11-06', merchant: 'נטפליקס', amount: 50, kind: 'expense', category: 'other', fixedId: 'f1' },
   { date: '2026-11-10', merchant: 'ישראכרט', amount: 9000, kind: 'card-payment' },
-  { date: '2026-10-30', merchant: 'old', amount: 999, kind: 'expense' },
+  { date: '2026-10-10', merchant: 'old', amount: 999, kind: 'expense' },
 ];
 const C = monthSummary(S, tx, '2026-11', today);
 assert.equal(C.available, 6800);
@@ -353,10 +353,10 @@ console.log('v1.2 tests passed');
   const B = dailyBank({ income: 3000, startDay: 1, savings: { mode: 'fixed', value: 0 }, fixed: [], categories: [], fullMonth: true }, [], '2026-11', new Date(2026, 10, 4, 9));
   assert.equal(B.maxEnd, 3000, 'without spending, the whole month stays');
   const s = normalizeSettings({ bank: { key: '2026-11', best: 620, hit: [250, 500, 'x'], pledge: '2026-11-10', wins: 2 }, wish: { name: ' אוזניות ', price: '600' } });
-  assert.deepEqual(s.bank, { key: '2026-11', best: 620, hit: [250, 500], pledge: '2026-11-10', wins: 2 });
-  assert.deepEqual(s.wish, { name: 'אוזניות', price: 600 });
+  // v3.9: the pledge and the wish were removed (owner's decision), so they are no longer kept in the data
+  assert.equal(s.bank, undefined); assert.equal(s.wish, undefined);
   assert.deepEqual(normalizeSettings({ locks: [{ id: 'a', date: '2026-11-04', amount: '120.4' }, { date: 'x', amount: 5 }, { date: '2026-11-05', amount: -3 }] }).locks, [{ id: 'a', date: '2026-11-04', amount: 120 }]);
-  assert.equal(normalizeSettings({ wish: { name: 'x', price: 0 } }).wish, null);
+  assert.equal(normalizeSettings({ wish: { name: 'x', price: 0 } }).wish, undefined);
   console.log('v3.1 bank extras tests passed');
 }
 
@@ -547,4 +547,214 @@ console.log('v1.2 tests passed');
   assert.equal(monthSummary(S, old, '2026-11', at(25)).tailDays, 0);
   assert.ok(dailyBank(S, old, '2026-11', at(25)).saved > 2000);
   console.log('v3.8 partial import tests passed');
+}
+
+// v3.9 - new user can move money to savings; duplicates never swallow real purchases (audit 2026-11)
+{
+  const { defaultSettings } = await import('../js/store.js');
+  assert.ok(Array.isArray(defaultSettings().locks), 'a brand-new user has an empty savings list');
+  const { samePurchase, markDuplicates, findSavedDuplicates } = await import('../js/dedupe.js');
+  const r = (merchant, amount, x = {}) => ({ date: '2026-11-10', merchant, amount, card: '1234', ...x });
+  // different shops, same day, same round amount: two purchases
+  assert.equal(samePurchase(r('ארומה תל אביב', 30), r('אגד תל אביב', 30)), false, 'a shared city is not a shared shop');
+  assert.equal(samePurchase(r('סופר פארם', 50), r('סופר יודה', 50)), false);
+  assert.equal(samePurchase(r('PAYBOX', 100), r('PAYPAL', 100)), false);
+  assert.equal(samePurchase(r('ביט', 80), r('ביטוח ישיר', 80)), false, 'a short name inside a longer one is not the same shop');
+  // installments, money in vs out, two real cards
+  assert.equal(samePurchase(r('איקאה', 400, { installment: '2/3' }), r('איקאה', 400, { installment: '3/3' }), true), false, 'another installment is another payment');
+  assert.equal(samePurchase(r('העברה', 100, { kind: 'income' }), r('העברה', 100, { kind: 'expense' })), false);
+  assert.equal(samePurchase(r('שופרסל', 50, { card: '4093' }), r('רמי לוי', 50, { card: '4098' }), true), false, 'cards that differ by a digit and different shops');
+  // still caught: the same purchase read twice
+  assert.equal(samePurchase(r('שופרסל דיל', 214.9), r('שופרסל דיל', 214.9)), true);
+  assert.equal(samePurchase(r('שופרסל דיל תל אביב', 214.9), r('שופרסל דיל', 214.9)), true, 'one screenshot shows the city, the other not');
+  assert.equal(samePurchase(r('שופרסל דיל', 278.01, { card: '4093' }), r('שופרסל דיל', 278.01, { card: '4098' }), true), true, 'a misread card digit on the same shop');
+  // pasting two overlapping screenshots: the same row with the same time is counted once
+  const g = [r('קפה גרג', 18, { time: '08:12' }), r('קפה גרג', 18, { time: '08:12' }), r('קפה גרג', 18, { time: '10:40' })];
+  markDuplicates([g], []);
+  assert.deepEqual(g.map(x => x.dup), [null, 'batch', null], 'same time = the same purchase; another time = a second coffee');
+  const twoCoffees = [r('קפה גרג', 18), r('קפה גרג', 18)];
+  markDuplicates([twoCoffees], []);
+  assert.deepEqual(twoCoffees.map(x => x.dup), [null, null], 'without a time, two coffees in one list stay two');
+  // the clean-up tool never pre-selects a purchase from another card
+  const saved = [{ id: 'a', date: '2026-11-10', merchant: 'פז', amount: 200, card: '4093', added: 1 }, { id: 'b', date: '2026-11-10', merchant: 'פז', amount: 200, card: '4098', added: 999999 }];
+  assert.equal(findSavedDuplicates(saved).length, 0);
+  console.log('v3.9 duplicates tests passed');
+}
+
+// v3.9 - a failed save is never hidden, and a restore that cannot be saved puts the old data back
+{
+  const store = await import('../js/store.js');
+  store.state.tx = [{ id: 'keep', date: '2026-11-01', merchant: 'x', amount: 5, kind: 'expense' }];
+  store.persist(true); // the vault is locked in this test, so the save must fail
+  assert.equal(await store.flushNow(), false, 'flushNow reports a failed save');
+  assert.equal(store.saveFailed, true);
+  await assert.rejects(store.replaceAll({}), e => e.code === 'format', 'an empty backup never replaces the data');
+  await assert.rejects(store.replaceAll(null), e => e.code === 'format');
+  await assert.rejects(store.replaceAll({ settings: {}, tx: [] }), e => e.code === 'save', 'a restore that is not stored says so');
+  assert.equal(store.state.tx[0].id, 'keep', 'and the data that was there is back');
+  // rows that cannot be read are kept aside, not deleted
+  assert.equal(store.isAppData({ settings: {}, tx: [] }), true);
+  const { normalizeSettings } = store;
+  assert.doesNotThrow(() => normalizeSettings({ goals: [null], fixed: [null], categories: [null, { id: 'a', name: 'א' }] }), 'a broken entry does not lock the user out');
+  console.log('v3.9 save failure tests passed');
+}
+
+// v3.9 - salary and month rules (audit 2026-11)
+{
+  const { incomeOf, monthSummary, txKey, isCardTx, installmentDate } = await import('../js/calc.js');
+  const { catBreakdown } = await import('../js/insights.js');
+  const { normalizeSettings } = await import('../js/store.js');
+  const { samePurchase } = await import('../js/dedupe.js');
+  const { parseStatement } = await import('../js/paste.js');
+  const { toISODate } = await import('../js/importers.js');
+  const { paidOn } = await import('../js/payslip.js');
+  const base = { startDay: 1, savings: { mode: 'fixed', value: 0 }, fixed: [], categories: [{ id: 'food' }, { id: 'other' }] };
+  const inc = (date, amount, x = {}) => ({ date, amount, kind: 'income', ...x });
+  // two incomes: 10000 + 6000 every month
+  const two = []; for (const m of ['08', '09', '10']) two.push(inc(`2026-${m}-01`, 10000), inc(`2026-${m}-02`, 6000));
+  const S2 = { ...base, income: 16000 };
+  assert.equal(incomeOf(S2, [...two, inc('2026-11-02', 6000)], '2026-11').income, 16000, 'only one of two salaries arrived: still the usual 16000, not 22000');
+  assert.equal(incomeOf(S2, [...two, inc('2026-11-01', 10000)], '2026-11').income, 16000, 'the bigger one alone does not end the month either');
+  assert.equal(incomeOf(S2, [...two, inc('2026-11-01', 10000), inc('2026-11-02', 6500)], '2026-11').income, 16500, 'both arrived: the real total');
+  // a single earner whose salary dropped: the real (lower) salary is used once it arrives
+  const one = ['08', '09', '10'].map(m => inc(`2026-${m}-01`, 12000));
+  assert.equal(incomeOf({ ...base, income: 12000 }, [...one, inc('2026-11-01', 9000)], '2026-11').income, 9000);
+  // a small transfer still adds to the estimate; a past month with only a small transfer is not "the lowest salary"
+  assert.equal(incomeOf({ ...base, income: 12000 }, [...one, inc('2026-11-03', 200)], '2026-11').income, 12200);
+  assert.equal(incomeOf({ ...base, income: 12000 }, [inc('2026-08-01', 12000), inc('2026-09-01', 12000), inc('2026-10-12', 500)], '2026-11').estimate, 12000);
+  // first month: a salary that landed on the 29th, or one stray purchase from last month, does not switch the fix off
+  const S = { ...base, income: 12000 }, at20 = new Date(2026, 10, 20);
+  const nov = [{ date: '2026-11-15', merchant: 'x', amount: 100, kind: 'expense' }];
+  const plain = monthSummary(S, nov, '2026-11', at20).remaining;
+  assert.equal(monthSummary(S, [...nov, inc('2026-10-29', 12000, { source: 'payslip' })], '2026-11', at20).remaining, plain, 'early salary is not "history"');
+  assert.equal(monthSummary(S, [...nov, { date: '2026-10-31', merchant: 'y', amount: 30, kind: 'expense' }], '2026-11', at20).remaining, plain, 'one stray row is not history');
+  // pay slip: paid on the 1st of the month after the slip month; slip + bank row are the same salary
+  assert.equal(paidOn('2026-10'), '2026-11-01'); assert.equal(paidOn('2026-12'), '2027-01-01');
+  assert.equal(samePurchase(inc('2026-11-01', 10500, { source: 'payslip', merchant: 'משכורת' }), inc('2026-10-30', 10500, { source: 'bank', merchant: 'משכורת חברה בעמ' }), true), true);
+  assert.equal(samePurchase(inc('2026-11-01', 10500, { source: 'payslip', merchant: 'משכורת' }), inc('2026-11-20', 10500, { source: 'bank', merchant: 'x' }), true), false, 'not three weeks apart');
+  // charge month: screenshots count as card purchases
+  assert.equal(isCardTx({ kind: 'expense', source: 'screenshot' }), true);
+  assert.equal(txKey({ kind: 'expense', date: '2026-10-20', source: 'screenshot', amount: 5 }, { startDay: 1, byCharge: true }), '2026-11');
+  // installments: payment k of n is paid k-1 months after the purchase
+  assert.equal(installmentDate('2026-09-10', '3/3'), '2026-11-10');
+  assert.equal(installmentDate('2026-08-31', '2/3'), '2026-09-30', 'the 31st becomes the last day of a short month');
+  assert.equal(installmentDate('2026-09-10', '1/3'), '2026-09-10');
+  assert.equal(installmentDate('2026-09-10', '3/3', '2026-11-02'), '2026-11-02', 'a known charge date wins');
+  // same point last month: 15 days against 15 days
+  const oct = []; for (let d = 1; d <= 31; d++) oct.push({ date: `2026-10-${String(d).padStart(2, '0')}`, merchant: 'm', amount: 100, kind: 'expense', category: 'food' });
+  const cb = catBreakdown(base, [...oct, { date: '2026-11-02', merchant: 'm', amount: 50, kind: 'expense', category: 'food' }], '2026-11', new Date(2026, 10, 15, 10));
+  assert.equal(cb.rows.find(r => r.c.id === 'food').prev, 1500);
+  // no negative money in the budget screen
+  const N = normalizeSettings({ income: -100, savings: { mode: 'percent', value: -50 }, fixed: [{ name: 'a', amount: -4500 }], goals: [{ target: -1, monthly: -5, saved: -2 }] });
+  assert.equal(N.income, 0); assert.equal(N.savings.value, 0); assert.equal(N.fixed[0].amount, 0); assert.equal(N.goals[0].monthly, 0);
+  assert.equal(normalizeSettings({ savings: { mode: 'percent', value: 250 } }).savings.value, 100);
+  // pasted refunds and foreign purchases
+  const d20 = new Date(2026, 10, 20);
+  assert.equal(parseStatement('זארה\n05.11.26\n₪150.00-', d20).rows[0].amount, -150, 'a trailing minus is a refund');
+  assert.equal(parseStatement('זארה זיכוי\n05.11.26\n₪150.00', d20).rows[0].amount, -150, '"זיכוי" on the name line');
+  assert.equal(parseStatement('AMAZON\n05.11.26\n$25.00\n₪92.50', d20).rows[0].amount, 92.5, 'the shekel charge, not the dollars');
+  assert.equal(parseStatement('קפה גרג\n05.11.26 14.30\n₪18.00', d20).rows[0].amount, 18, 'a time with a dot is a time');
+  assert.equal(toISODate('2026/11/05'), '2026-11-05');
+  // deleting a fixed expense leaves past months as they were
+  const F = { ...base, income: 5000, fixed: [{ id: 'f1', name: 'נטפליקס', amount: 50, until: '2026-10' }] };
+  const ftx = [{ date: '2026-10-06', merchant: 'נטפליקס', amount: 50, kind: 'expense', fixedId: 'f1' }, { date: '2026-11-06', merchant: 'נטפליקס', amount: 50, kind: 'expense', fixedId: 'f1' }];
+  assert.equal(monthSummary(F, ftx, '2026-10', d20).fixedTotal, 50, 'October still has its fixed expense');
+  assert.equal(monthSummary(F, ftx, '2026-11', d20).fixedTotal, 0, 'from the month after it ended, it is gone');
+  assert.equal(monthSummary(F, ftx, '2026-11', d20).spent, 50, 'a charge after it ended is counted as normal spending');
+  assert.equal(normalizeSettings({ fixed: [{ id: 'f1', amount: 50, until: '2026-10' }] }).fixed[0].until, '2026-10', 'the end month is kept');
+  console.log('v3.9 salary and month tests passed');
+}
+
+// v3.9 - red team round 2 (regressions found in the new rules)
+{
+  const { incomeOf, monthSummary, txKey } = await import('../js/calc.js');
+  const { samePurchase, markDuplicates } = await import('../js/dedupe.js');
+  const { parseStatement } = await import('../js/paste.js');
+  const base = { startDay: 1, savings: { mode: 'fixed', value: 0 }, fixed: [], categories: [{ id: 'other' }] };
+  const inc = (date, amount, x = {}) => ({ date, amount, kind: 'income', ...x });
+  const S = { ...base, income: 10000 };
+  const sal = ['08', '09', '10'].map(m => inc(`2026-${m}-01`, 10000));
+  // a one-off transfer before the salary is not "the salary": it is added on top of the estimate
+  const r1 = incomeOf(S, [...sal, inc('2026-11-10', 3000)], '2026-11');
+  assert.equal(r1.income, 13000, 'a transfer of 3000 does not replace the salary'); assert.equal(r1.source, 'estimate');
+  // a transfer at the end of the month stays in its month
+  assert.equal(txKey(inc('2026-11-27', 3000), S), '2026-11');
+  // paid on the 25th/26th every month: always the same month, never twice
+  const late = []; for (const m of ['07', '08', '09', '10', '11']) late.push(inc(`2026-${m}-26`, 10000));
+  assert.deepEqual(late.map(t => txKey(t, S)), ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11'], 'the 26th stays in its own month');
+  assert.equal(txKey(inc('2026-11-28', 10000), S), '2026-12', 'the salary of the 1st that came 3 days early still moves');
+  assert.equal(txKey(inc('2026-10-29', 10000), S), '2026-11');
+  // the second month of a new user is a normal month
+  const startedNov20 = [];
+  for (let d = 20; d <= 28; d += 2) startedNov20.push({ date: `2026-11-${d}`, merchant: 'x', amount: 50, kind: 'expense' });
+  const dec = [...startedNov20, inc('2026-12-01', 9300), { date: '2026-12-06', merchant: 'y', amount: 100, kind: 'expense' }];
+  const D = monthSummary({ ...base, income: 9300 }, dec, '2026-12', new Date(2026, 11, 10));
+  assert.equal(D.untracked, 0, 'December is not a first month any more'); assert.equal(Math.round(D.remaining), 9200);
+  // a price that looks like a time is not lost when the row has no other amount
+  const d20 = new Date(2026, 10, 20);
+  assert.equal(parseStatement('ארומה\n05.11.26 14.30', d20).rows[0].amount, 14.3);
+  const three = parseStatement('ארומה\n05.11.26 12.50\nפז\n06.11.26 230.00\nסופר\n07.11.26 19.45', d20).rows.map(r => r.amount);
+  assert.deepEqual(three, [12.5, 230, 19.45], 'all three purchases keep their price');
+  // a whole word only: "בית החזרה" is a shop, not a refund
+  assert.equal(parseStatement('בית החזרה ₪60.00\n05.11.26', d20).rows[0].amount, 60);
+  // generic words do not make two shops "the same"
+  const r = (merchant, amount, x = {}) => ({ date: '2026-11-10', merchant, amount, card: '1234', ...x });
+  assert.equal(samePurchase(r('סופר יודה', 100), r('סופר דוד', 100)), false);
+  assert.equal(samePurchase(r('מסעדת שף', 200), r('מסעדת שגב', 200)), false);
+  // the same purchase read with typical OCR slips still matches
+  assert.equal(samePurchase(r('GOOGLE', 10), r('G00GLE', 10)), true, 'O read as 0');
+  assert.equal(samePurchase(r('שופרסל דיל', 214.9, { time: '14:30' }), r('שופרסל דיל', 214.9, { time: '14:36' })), true, 'a misread minute');
+  assert.equal(samePurchase(r('שופרסל דיל', 214.9, { time: '14:30' }), r('שופרסל דיל', 214.9, { time: '18:30' })), false, 'four hours apart is another visit');
+  // a pay slip rounded to the shekel still matches the bank row
+  assert.equal(samePurchase(inc('2026-11-01', 11850, { source: 'payslip', merchant: 'משכורת' }), inc('2026-10-30', 11849.73, { source: 'bank', merchant: 'משכורת' }), true), true);
+  console.log('v3.9 red team round 2 tests passed');
+}
+
+
+// v3.9 - a full card number never survives, whatever separates the digits; amounts next to card words survive
+{
+  const { redactSensitive, cleanField } = await import('../js/sanitize.js');
+  for (const s of ['4580  1234  5678  9012', '4580\u00a01234\u00a05678\u00a09012', '4580.1234.5678.9012', '4580/1234/5678/9012', '4580_1234_5678_9012', '٤٥٨٠ ١٢٣٤ ٥٦٧٨ ٩٠١٢', 'כרטיס 4580 - 1234 - 5678 - 9012']) {
+    const out = redactSensitive(s).text;
+    assert.ok(!/1234|5678/.test(out.replace(/[^\d]/g, ' ')), 'card leaked: ' + JSON.stringify(s) + ' -> ' + JSON.stringify(out));
+    assert.ok(out.includes('⟦C9012⟧'), 'the last 4 are kept: ' + out);
+  }
+  assert.ok(!/1234|5678/.test(cleanField('שופרסל 4580 1234 5678 9012')), 'a name never keeps a card number');
+  // amounts next to a card-like word are not eaten
+  assert.ok(redactSensitive('מקס סטוק 1200.00').text.includes('1200.00'));
+  assert.ok(redactSensitive('GIFT CARD 2500.00').text.includes('2500.00'));
+  // dates and normal amounts stay whole
+  assert.ok(redactSensitive('12.11.2025 שופרסל 214.90').text.includes('12.11.2025'));
+  assert.ok(redactSensitive('1,234.56').text.includes('1,234.56'));
+  console.log('v3.9 card cleaning tests passed');
+}
+
+
+// v3.9 - classification never guesses wrong on its own
+{
+  const { classify, sameBusiness } = await import('../js/categorize.js');
+  const { isGenericMerchant } = await import('../js/insights.js');
+  const ids = new Set(['super', 'health', 'food', 'other']);
+  assert.equal(classify('סופר פארם', { ids }).cat, 'health', 'a pharmacy chain is not a supermarket');
+  assert.notEqual(classify('סופר סל', { rules: { 'סופרפארם': 'health' }, ids }).cat, 'health', 'a learned rule for one shop does not stick to another "סופר"');
+  assert.equal(sameBusiness('סופר פארם', 'סופר סל'), false);
+  assert.equal(sameBusiness('סופר פארם רמת אביב', 'סופר פארם'), true);
+  assert.equal(isGenericMerchant('ביטוח ישיר'), false, 'insurance is not the Bit app');
+  assert.equal(isGenericMerchant('ביט'), true); assert.equal(isGenericMerchant('העברה בביט'), true);
+  console.log('v3.9 classification tests passed');
+}
+
+
+// v3.9 - money moved to savings is never shown as "you went over today"
+{
+  const { dailyBank } = await import('../js/calc.js');
+  const S = { income: 3000, startDay: 1, savings: { mode: 'fixed', value: 0 }, fixed: [], categories: [] }; // 100 a day
+  const ex = (d, a) => ({ date: `2026-11-${String(d).padStart(2, '0')}`, amount: a, kind: 'expense', merchant: 'x' });
+  const tx = [1, 2, 3, 4, 5, 6, 7, 8].map(d => ex(d, 50));
+  const L = { ...S, locks: [{ id: 'l', date: '2026-11-10', amount: 400 }] };
+  // the purchase of yesterday arrives AFTER the money was moved: today is not "over", tomorrow is a bit smaller
+  const B = dailyBank(L, [...tx, ex(9, 300)], '2026-11', new Date(2026, 10, 10, 21));
+  assert.ok(B.balance >= 0, 'not over today because of the move, got ' + B.balance);
+  assert.ok(B.tomorrow < 100, 'the gap is taken from the coming days');
+  console.log('v3.9 savings move tests passed');
 }

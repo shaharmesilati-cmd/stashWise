@@ -11,11 +11,12 @@ export function render(el) {
       <div class="card-h"><h2>תנועות החודש</h2><span id="ex-total" class="muted"></span></div>
       <div class="row2">
         <div class="field"><label for="ex-q">חיפוש</label><div class="search">${ic('search')}<input id="ex-q" type="search" placeholder="שם, קטגוריה או סכום" value="${esc(f.q)}"></div></div>
-        <div class="field"><label for="ex-cat">הצג</label><select id="ex-cat"></select></div>
+        <div class="field"><label for="ex-cat">סינון</label><select id="ex-cat"></select></div>
       </div></section>
     <section class="card" id="ex-list"></section>
     <button class="btn ghost wide" id="ex-add" type="button">${ic('plus')}הוספה ידנית</button>`;
-  $('#ex-q', el).addEventListener('input', e => { f.q = e.target.value; list(el); });
+  let qt = null;
+  $('#ex-q', el).addEventListener('input', e => { f.q = e.target.value; clearTimeout(qt); qt = setTimeout(() => list(el), 140); });
   $('#ex-cat', el).addEventListener('change', e => { f.cat = e.target.value; list(el); });
   $('#ex-add', el).onclick = () => openTxSheet(null);
   update(el);
@@ -23,7 +24,7 @@ export function render(el) {
 export function update(el) {
   const sel = $('#ex-cat', el);
   if (!sel) return render(el);
-  sel.innerHTML = `<option value="">כל התנועות</option><option value="__var">הוצאות משתנות</option><option value="__fixed">הוצאות קבועות</option><option value="__income">הכנסות</option><option value="__card">תשלומי כרטיס (לא נספרים)</option>`
+  sel.innerHTML = `<option value="">כל התנועות</option><option value="__var">הוצאות משתנות</option><option value="__fixed">הוצאות קבועות</option><option value="__income">הכנסות</option><option value="__card">חיובי אשראי (לא נספרים)</option>`
     + (cards().length > 1 ? `<optgroup label="כרטיס">${cards().map(c => `<option value="card:${esc(c)}">כרטיס ${esc(c)}</option>`).join('')}</optgroup>` : '')
     + `<optgroup label="קטגוריה">${state.settings.categories.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</optgroup>`;
   sel.value = [...sel.options].some(o => o.value === f.cat) ? f.cat : '';
@@ -50,7 +51,7 @@ function list(el) {
   $('#ex-total', el).innerHTML = `${tx.length} תנועות${spend ? ' · הוצאות ' + money(spend, 'auto') : ''}${back ? ' · חזר ' + money(back, 'auto') : ''}`;
   const L = $('#ex-list', el);
   if (!tx.length) {
-    L.innerHTML = `<div class="empty">${ic(q || f.cat ? 'search' : 'receipt', 'big')}<p>${q || f.cat ? 'לא נמצאו תנועות שמתאימות.' : 'אין תנועות בחודש הזה.'}</p>${q || f.cat ? '' : `<a class="btn small primary" href="#add">${ic('plus')}הוספת הוצאות</a>`}</div>`;
+    L.innerHTML = `<div class="empty">${ic(q || f.cat ? 'search' : 'receipt', 'big')}<p>${q || f.cat ? 'לא נמצא' : 'אין תנועות בחודש הזה'}</p>${q || f.cat ? '' : `<a class="btn small primary" href="#add">${ic('plus')}הוספת הוצאות</a>`}</div>`;
     return;
   }
   let html = '', last = '';

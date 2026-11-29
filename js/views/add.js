@@ -1,11 +1,11 @@
 import { state, upsertTx, persist, changed } from '../store.js';
-import { normMerchant, budgetKeyOf, txKey } from '../calc.js';
+import { normMerchant, budgetKeyOf, txKey, installmentDate } from '../calc.js';
 import { $, $$, esc, ic, money, num, uid, toast, shortDate } from '../util.js';
 import { readWorkbook, extractRows, rowsToTx } from '../importers.js';
 import { parseStatement, placeOf } from '../paste.js';
 import { readImage, stopOcr } from '../ocr.js';
-import { markDuplicates, isPlaceholder } from '../dedupe.js';
-import { parsePayslip } from '../payslip.js';
+import { markDuplicates, isPlaceholder, samePurchase } from '../dedupe.js';
+import { parsePayslip, paidOn } from '../payslip.js';
 import { isoOf } from '../calc.js';
 import { cleanField, cardOf } from '../sanitize.js';
 import { classify, historyOf, AUTO, looksLikeCardPayment, matchFixed } from '../categorize.js';
@@ -16,6 +16,8 @@ let review = null;        // { rows, source, removed, file? }
 let fileCtx = null;
 let pasted = '';
 let busy = null;          // { ctl:{stop:boolean} } while reading screenshots
+/** True while screenshots or files are being read (the app must not lock in the middle). */
+export const isBusy = () => !!busy;
 let host = null;
 let review0card = null;   // card of the file being imported (from its title), if any
 
@@ -29,9 +31,9 @@ export function render(el) {
   if (mode === 'paste') return renderPaste(el);
   if (mode === 'payslip') return renderPayslip(el);
   el.innerHTML = `
-    <label class="option drop" id="shots-drop" for="shots-in">
+    <label class="option drop" id="shots-drop" role="button" tabindex="0" for="shots-in">
       <span class="opt-ic" style="--c:#14967C">${ic('images')}</span>
-      <span class="opt-t"><b>צילומי מסך מהאשראי</b><small>צילום אחד או כמה מאפליקציית האשראי</small></span>
+      <span class="opt-t"><b>צילומי מסך מהאשראי</b><small>אחד או כמה יחד</small></span>
       <span class="badge">הכי קל</span>
       <input id="shots-in" type="file" accept="image/*" multiple hidden>
     </label>
@@ -39,7 +41,7 @@ export function render(el) {
       <span class="opt-ic" style="--c:#F6B829">${ic('hand-coins')}</span>
       <span class="opt-t"><b>תלוש משכורת</b><small>צילום של התלוש</small></span>
       ${ic('caret-left', 'go')}</button>
-    <label class="option" for="file-in">
+    <label class="option" role="button" tabindex="0" for="file-in">
       <span class="opt-ic" style="--c:#5B8DEF">${ic('file-xls')}</span>
       <span class="opt-t"><b>קובץ מישראכרט או מהבנק</b><small>אקסל או PDF</small></span>
       ${ic('caret-left', 'go')}
@@ -64,10 +66,10 @@ export function render(el) {
       <p class="hint">בנק: באתר הבנק נכנסים ל"עובר ושב" או "תנועות בחשבון", בוחרים טווח תאריכים ולוחצים על ייצוא לאקסל או הורדת PDF. החיוב החודשי של האשראי מהבנק לא נספר פעמיים.</p>
       <p class="hint">${ic('shield')} הקובץ נקרא רק בטלפון. מספרי חשבון, ת"ז ומספרי כרטיס (מלבד 4 אחרונות) נמחקים, והקובץ עצמו לא נשמר.</p></details>
     <details class="card help"><summary>${ic('question')} טיפים לצילום טוב</summary>
-      <ul class="how"><li>צלם את מסך רשימת העסקאות, כשהשמות והסכומים נראים בבירור.</li>
-      <li>אפשר לגלול ולצלם כמה צילומים ברצף ולבחור את כולם יחד. עסקאות שמופיעות בשני צילומים יסומנו ככפילות.</li>
-      <li>באנדרואיד אפשר גם לשתף צילום ישירות מהגלריה ל-Stashwise (אחרי שמתקינים אותה).</li>
-      <li>לחודש שלם, קובץ האקסל מאתר ישראכרט מדויק יותר.</li></ul></details>`;
+      <ul class="how"><li>רשימה חדה, עם שמות וסכומים.</li>
+      <li>אפשר כמה צילומים יחד. מה שמופיע פעמיים מסונן.</li>
+      <li>באנדרואיד אפשר לשתף צילום מהגלריה ישר לכאן.</li>
+      </ul></details>`;
   const si = $('#shots-in', el);
   si.onchange = () => { const files = [...si.files]; si.value = ''; if (files.length) readShots(files); };
   const drop = $('#shots-drop', el);
@@ -97,10 +99,10 @@ export async function readShots(files) {
   const ctl = { stop: false };
   busy = { ctl };
   const total = files.length;
-  el.innerHTML = `<section class="card reading">
+  el.innerHTML = `<section class="card reading" role="status">
       <div class="read-ic">${ic('scan')}</div>
       <h2 id="rd-title">קורא ${total === 1 ? 'את הצילום' : `${total} צילומים`}…</h2>
-      <p class="muted" id="rd-sub">זה קורה בתוך הטלפון. לוקח כמה שניות לצילום.</p>
+      <p class="muted" id="rd-sub">כמה שניות לצילום</p>
       <div class="progress"><i id="rd-bar" style="width:3%"></i></div>
       <button class="btn small ghost" id="rd-stop" type="button">${ic('x')}עצירה</button></section>`;
   $('#rd-stop', el).onclick = () => { ctl.stop = true; $('#rd-sub', el).textContent = 'עוצר…'; };
@@ -129,8 +131,8 @@ export async function readShots(files) {
     el.innerHTML = '';
     mode = null; render(el);
     $('#add-status', el).innerHTML = `<div class="notice bad">${ic('warning')}<span>${location.protocol === 'file:' || location.hostname === 'localhost'
-      ? 'קריאת צילומים לא זמינה כאן. אפשר להדביק טקסט או לטעון קובץ אקסל.'
-      : 'לא הצלחתי להפעיל את קורא הצילומים. ודא שיש חיבור לאינטרנט בפעם הראשונה (כדי להוריד את מנוע הקריאה), ונסה שוב.'}</span></div>`;
+      ? 'קריאת צילומים לא זמינה כאן. אפשר הדבקת טקסט או קובץ אקסל.'
+      : 'קורא הצילומים לא נטען. בפעם הראשונה צריך אינטרנט.'}</span></div>`;
     return;
   }
   files.length = 0;
@@ -139,7 +141,7 @@ export async function readShots(files) {
   const rows = groups.flat();
   if (!rows.length) {
     mode = null; render(el);
-    $('#add-status', el).innerHTML = `<div class="notice bad">${ic('warning')}<span>לא מצאתי עסקאות בצילומים. ודא שרואים בהם את רשימת העסקאות עם הסכומים, או נסה צילום חד יותר.</span></div>`;
+    $('#add-status', el).innerHTML = `<div class="notice bad">${ic('warning')}<span>לא נמצאו קניות. כדאי צילום חד של הרשימה, עם הסכומים.</span></div>`;
     return;
   }
   review0card = null; buildReview(groups, 'screenshot');
@@ -151,8 +153,8 @@ export async function readShots(files) {
 function renderPayslip(el, err) {
   el.innerHTML = `<section class="card">
       <div class="card-h"><h2>${ic('hand-coins')} תלוש משכורת</h2><button class="btn small ghost" id="back" type="button">${ic('caret-right')}חזרה</button></div>
-      <p class="muted">צלם את התלוש (או בחר צילום/סריקה שלו). Stashwise מוצאת את השכר נטו, הברוטו, החודש והמעסיק.</p>
-      <label class="option drop slip" for="slip-in">
+      
+      <label class="option drop slip" role="button" tabindex="0" for="slip-in">
         <span class="opt-ic" style="--c:#F6B829">${ic('scan')}</span>
         <span class="opt-t"><b>בחירת צילום של התלוש</b><small>קורא על המכשיר. ת"ז, מספר חשבון, כתובת ונתוני מס נמחקים ולא נשמרים.</small></span>
         <input id="slip-in" type="file" accept="image/*" hidden></label>
@@ -167,8 +169,8 @@ function renderPayslip(el, err) {
 
 async function readSlip(el, file) {
   busy = { ctl: { stop: false } };
-  el.innerHTML = `<section class="card reading"><div class="read-ic">${ic('scan')}</div><h2>קורא את התלוש…</h2>
-    <p class="muted" id="rd-sub">זה קורה בתוך הטלפון.</p><div class="progress"><i id="rd-bar" style="width:3%"></i></div></section>`;
+  el.innerHTML = `<section class="card reading" role="status"><div class="read-ic">${ic('scan')}</div><h2>קורא את התלוש…</h2>
+    <p class="muted" id="rd-sub">&nbsp;</p><div class="progress"><i id="rd-bar" style="width:3%"></i></div></section>`;
   let res = null, failed = false;
   try {
     let text = await readImage(file, (msg, p) => { if (msg) { const s = $('#rd-sub', el); if (s) s.textContent = msg; } else { const b = $('#rd-bar', el); if (b) b.style.width = `${Math.max(3, (p || 0) * 100).toFixed(0)}%`; } });
@@ -178,7 +180,7 @@ async function readSlip(el, file) {
   } catch { failed = true; }
   await stopOcr();
   busy = null;
-  if (failed) { mode = 'payslip'; return renderPayslip(el, location.hostname === 'localhost' ? 'קריאת צילומים לא זמינה כאן. אפשר להקליד את המשכורת בעצמך.' : 'לא הצלחתי לקרוא את הצילום. נסה צילום חד וישר של התלוש.'); }
+  if (failed) { mode = 'payslip'; return renderPayslip(el, location.hostname === 'localhost' ? 'קריאת צילומים לא זמינה כאן. אפשר להקליד את המשכורת.' : 'הצילום לא נקרא. כדאי צילום חד וישר.'); }
   showSlipResult(el, res);
 }
 
@@ -189,34 +191,41 @@ function showSlipResult(el, r) {
   const MN = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
   const label = k => `${MN[+k.slice(5) - 1]} ${k.slice(0, 4)}`;
   el.innerHTML = `<section class="card slip-card">
-      <div class="card-h"><h2>${ic('hand-coins')} מה מצאתי בתלוש</h2><button class="btn small ghost" id="sl-cancel" type="button">${ic('x')}ביטול</button></div>
-      ${r.net || r.manual ? '' : `<div class="notice">${ic('warning')}<span>לא הצלחתי למצוא את השכר נטו. אפשר להקליד אותו.</span></div>`}
+      <div class="card-h"><h2>${ic('hand-coins')} נמצא בתלוש</h2><button class="btn small ghost" id="sl-cancel" type="button">${ic('x')}ביטול</button></div>
+      ${r.net || r.manual ? '' : `<div class="notice">${ic('warning')}<span>הנטו לא נמצא. אפשר להקליד אותו.</span></div>`}
       <div class="slip-big"><span>נטו לתשלום</span><div class="field"><label for="sl-net" class="sr">נטו</label><input id="sl-net" type="number" inputmode="decimal" step="0.01" value="${r.net ?? ''}" placeholder="0"></div></div>
       <div class="row2">
         <div class="field"><label for="sl-gross">ברוטו</label><input id="sl-gross" type="number" inputmode="decimal" step="0.01" value="${r.gross ?? ''}"></div>
         <div class="field"><label for="sl-month">תלוש של חודש</label><select id="sl-month">${months.map(k => `<option value="${k}" ${k === r.monthKey ? 'selected' : ''}>${label(k)}</option>`).join('')}</select></div>
       </div>
       <div class="row2">
-        <div class="field"><label for="sl-date">התקבל בחשבון בתאריך</label><input id="sl-date" type="date" value="${isoOf(new Date())}"></div>
+        <div class="field"><label for="sl-date">התקבל בחשבון בתאריך</label><input id="sl-date" type="date" value="${paidOn(r.monthKey)}"></div>
         <div class="field"><label for="sl-emp">מעסיק</label><input id="sl-emp" type="text" maxlength="40" value="${esc(r.employer || '')}" placeholder="לא חובה"></div>
       </div>
-      <label class="check"><input type="checkbox" id="sl-upd" ${S.income ? '' : 'checked'}> <span>לעדכן גם את "הכנסה חודשית" בתקציב לסכום הזה (כרגע ${S.income ? money(S.income) : 'לא הוגדרה'})</span></label>
+      <label class="check"><input type="checkbox" id="sl-upd" ${S.income ? '' : 'checked'}> <span>לעדכן גם את המשכורת הרגילה (כרגע ${S.income ? money(S.income) : 'לא הוגדרה'})</span></label>
       ${r.removed ? `<p class="hint">${ic('shield')} ${r.removed} פרטים אישיים מהתלוש נמחקו ולא נשמרו.</p>` : ''}
-      <p class="hint">${ic('info')} המשכורת נספרת בחודש התקציב שבו היא נכנסה לחשבון.</p>
+      
       <button class="btn primary wide" id="sl-save" type="button">${ic('check')}שמירת המשכורת</button></section>`;
   $('#sl-cancel', el).onclick = () => { mode = null; render(el); };
+  // the slip of month M is paid on the 1st of M+1: the date follows the month until it is changed by hand
+  let dateTouched = false;
+  $('#sl-date', el).oninput = () => { dateTouched = true; };
+  $('#sl-month', el).onchange = e => { if (!dateTouched) $('#sl-date', el).value = paidOn(e.target.value); };
   $('#sl-save', el).onclick = () => {
     const net = num($('#sl-net', el).value), gross = num($('#sl-gross', el).value), date = $('#sl-date', el).value;
     const monthKey = $('#sl-month', el).value, emp = cleanField($('#sl-emp', el).value, 40);
-    if (!(net > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) { toast('צריך סכום נטו ותאריך'); return; }
+    if (!(net > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) { toast('חסרים נטו ותאריך'); return; }
     const dup = state.tx.find(t => t.kind === 'income' && t.source === 'payslip' && t.note && t.note.includes(`חודש ${monthKey}`));
     if (dup && !$('#sl-save', el).classList.contains('armed')) {
-      $('#sl-save', el).classList.add('armed'); $('#sl-save', el).innerHTML = `${ic('warning')}כבר נשמר תלוש לחודש הזה. לחץ שוב כדי לשמור בכל זאת`; return;
+      $('#sl-save', el).classList.add('armed'); $('#sl-save', el).innerHTML = `${ic('warning')}כבר יש תלוש לחודש הזה. עוד לחיצה לשמירה`; return;
     }
-    upsertTx([{ id: uid(), date, merchant: emp ? `משכורת - ${emp}` : 'משכורת', amount: net, kind: 'income', category: 'other', source: 'payslip',
-      note: `תלוש חודש ${monthKey}${gross ? ` · ברוטו ${Math.round(gross)}` : ''}`, added: Date.now(), confirmed: true }]);
+    const slip = { id: uid(), date, merchant: emp ? `משכורת - ${emp}` : 'משכורת', amount: net, kind: 'income', category: 'other', source: 'payslip',
+      note: `תלוש חודש ${monthKey}${gross ? ` · ברוטו ${Math.round(gross)}` : ''}`, added: Date.now(), confirmed: true };
+    // the same salary already came from the bank file: that row becomes the slip, so it is not counted twice
+    const bankRow = state.tx.find(t => t.kind === 'income' && t.source !== 'payslip' && !t.ignored && samePurchase(t, slip, true));
+    upsertTx([bankRow ? { ...bankRow, source: 'payslip', merchant: slip.merchant, note: slip.note, confirmed: true } : slip]);
     if ($('#sl-upd', el).checked) { state.settings.income = Math.round(net); persist(); }
-    const k = budgetKeyOf(date, state.settings.startDay); state.ui.curKey = k;
+    state.ui.curKey = txKey(bankRow || slip, state.settings);
     mode = null; toast('המשכורת נשמרה'); location.hash = 'home'; changed();
   };
 }
@@ -235,7 +244,9 @@ async function readFile(el, file) {
     // the card number lives in the file name or the title rows ABOVE the table - never in the rows themselves (those hold amounts)
     const titleRows = sheets.map(sh => { const out = []; for (const r of sh.slice(0, 12)) { const t = r.map(c => String(c ?? '')).join(' '); if (/תאריך|date/i.test(t)) break; out.push(t); } return out.join('\n'); }).join('\n');
     review0card = mapping.type === 'bank' ? null : (cardOf(file.name + '\n' + titleRows) || null);
-    buildReview([rowsToTx(rows, { type: fileCtx.type })], fileCtx.type === 'bank' ? 'bank' : 'card');
+    const got = rowsToTx(rows, { type: fileCtx.type });
+    buildReview([got], fileCtx.type === 'bank' ? 'bank' : 'card');
+    review.skipped = Math.max(0, rows.length - got.length);
     review.file = true;
     mode = 'review'; render(el);
   } catch (e) {
@@ -245,11 +256,11 @@ async function readFile(el, file) {
 }
 
 function fileError(e) {
-  return e && e.code === 'old-xls' ? 'זה קובץ Excel בפורמט ישן. פתח אותו ב-Excel ושמור בשם כ-xlsx, ואז נסה שוב.'
-    : e && e.code === 'empty' ? 'לא מצאתי בקובץ טבלת תנועות (עמודות של תאריך וסכום). ודא שזה קובץ פירוט העסקאות.'
-    : e && e.code === 'big' ? 'הקובץ גדול מדי. נסה קובץ של חודש או שניים.'
-    : e && e.name === 'PasswordException' ? 'הקובץ נעול בסיסמה. שמור עותק בלי סיסמה ונסה שוב.'
-    : 'לא הצלחתי לקרוא את הקובץ. נסה לשמור אותו מחדש כ-xlsx או CSV.';
+  return e && e.code === 'old-xls' ? 'קובץ Excel ישן. צריך לשמור אותו כ-xlsx.'
+    : e && e.code === 'empty' ? 'אין בקובץ טבלת תנועות (תאריך וסכום).'
+    : e && e.code === 'big' ? 'הקובץ גדול מדי. חודש או שניים מספיקים.'
+    : e && e.name === 'PasswordException' ? 'הקובץ נעול. צריך עותק בלי סיסמה.'
+    : 'הקובץ לא נקרא. אפשר לשמור אותו מחדש כ-xlsx או CSV.';
 }
 
 /* ---------------- several files at once ---------------- */
@@ -274,6 +285,7 @@ async function parseOneFile(file, onStatus) {
   }
   for (const x of rows) {
     x.card = bank ? null : (x.card || card || cardOf(file.name) || null);
+    x.src = bank ? 'bank' : pdf ? 'pdf' : 'card'; // a card statement counts in the charge month, a bank file does not
     // the bank's monthly charge of the credit card is not counted (the purchases themselves are)
     if (bank && (x.kind || 'expense') === 'expense' && looksLikeCardPayment(cleanField(x.merchant))) x.kind = 'card-payment';
   }
@@ -282,8 +294,8 @@ async function parseOneFile(file, onStatus) {
 async function readFiles(el, files) {
   const list = files.slice(0, 12), n = list.length;
   busy = { ctl: { stop: false } };
-  el.innerHTML = `<section class="card reading"><div class="read-ic">${ic('file-xls')}</div><h2>קורא ${n} קבצים…</h2>
-    <p class="muted" id="rd-sub">זה קורה בתוך הטלפון. הקבצים לא נשלחים לשום מקום.</p><div class="progress"><i id="rd-bar" style="width:3%"></i></div></section>`;
+  el.innerHTML = `<section class="card reading" role="status"><div class="read-ic">${ic('file-xls')}</div><h2>קורא ${n} קבצים…</h2>
+    <p class="muted" id="rd-sub">&nbsp;</p><div class="progress"><i id="rd-bar" style="width:3%"></i></div></section>`;
   const set = (msg, p) => { const s = $('#rd-sub', el); if (s && msg) s.textContent = msg; const b = $('#rd-bar', el); if (b && p != null) b.style.width = `${Math.max(3, p * 100).toFixed(0)}%`; };
   const groups = [], failed = []; let removed = 0, pages = 0, scanned = 0;
   for (let i = 0; i < n; i++) {
@@ -295,7 +307,7 @@ async function readFiles(el, files) {
     } catch (e) { console.error('file', e && (e.message || e)); failed.push(`${list[i].name} - ${fileError(e)}`); }
   }
   busy = null; files.length = 0;
-  if (!groups.length) { mode = null; render(el); $('#add-status', el).innerHTML = `<div class="notice bad">${ic('warning')}<span>לא מצאתי עסקאות באף אחד מהקבצים.</span></div>`; return; }
+  if (!groups.length) { mode = null; render(el); $('#add-status', el).innerHTML = `<div class="notice bad">${ic('warning')}<span>לא נמצאו קניות בקבצים.</span></div>`; return; }
   review0card = null; fileCtx = null;
   buildReview(groups, 'file');
   review.removed = removed; review.failedFiles = failed; review.files = groups.length;
@@ -305,19 +317,19 @@ async function readFiles(el, files) {
 
 /* ---------------- PDF ---------------- */
 async function readPdfFile(el, file) {
-  if (file.size > 25 * 1024 * 1024) { $('#add-status', el).innerHTML = `<div class="notice bad">${ic('warning')}<span>הקובץ גדול מדי. נסה PDF של חודש או שניים.</span></div>`; return; }
+  if (file.size > 25 * 1024 * 1024) { $('#add-status', el).innerHTML = `<div class="notice bad">${ic('warning')}<span>הקובץ גדול מדי. חודש או שניים מספיקים.</span></div>`; return; }
   busy = { ctl: { stop: false } };
-  el.innerHTML = `<section class="card reading"><div class="read-ic">${ic('file-xls')}</div><h2>קורא את ה-PDF…</h2>
-    <p class="muted" id="rd-sub">זה קורה בתוך הטלפון. הקובץ לא נשלח לשום מקום.</p><div class="progress"><i id="rd-bar" style="width:3%"></i></div></section>`;
+  el.innerHTML = `<section class="card reading" role="status"><div class="read-ic">${ic('file-xls')}</div><h2>קורא את ה-PDF…</h2>
+    <p class="muted" id="rd-sub">&nbsp;</p><div class="progress"><i id="rd-bar" style="width:3%"></i></div></section>`;
   let r = null, err = null;
   try {
     const { readPdf } = await import('../pdf.js');
     r = await readPdf(file, (msg, p) => { const s = $('#rd-sub', el); if (s && msg) s.textContent = msg; const b = $('#rd-bar', el); if (b && p != null) b.style.width = `${Math.max(3, p * 100).toFixed(0)}%`; });
-  } catch (e) { console.error('pdf', e && (e.stack || e.message || e)); err = e && e.name === 'PasswordException' ? 'הקובץ נעול בסיסמה. פתח אותו, שמור עותק בלי סיסמה ונסה שוב.' : 'לא הצלחתי לקרוא את ה-PDF. נסה קובץ אחר, או אקסל מאותו אתר.'; }
+  } catch (e) { console.error('pdf', e && (e.stack || e.message || e)); err = e && e.name === 'PasswordException' ? 'הקובץ נעול. צריך עותק בלי סיסמה.' : 'ה-PDF לא נקרא. אפשר לנסות אקסל מאותו אתר.'; }
   busy = null; file = null;
   if (err) { mode = null; render(el); $('#add-status', el).innerHTML = `<div class="notice bad">${ic('warning')}<span>${esc(err)}</span></div>`; return; }
   const res = parseStatement(r.text, new Date()); r.text = '';
-  if (!res.rows.length) { mode = null; render(el); $('#add-status', el).innerHTML = `<div class="notice bad">${ic('warning')}<span>לא מצאתי עסקאות ב-PDF. ודא שזה פירוט העסקאות או תנועות החשבון.</span></div>`; return; }
+  if (!res.rows.length) { mode = null; render(el); $('#add-status', el).innerHTML = `<div class="notice bad">${ic('warning')}<span>לא נמצאו קניות ב-PDF.</span></div>`; return; }
   review0card = null;
   buildReview([res.rows], r.bank ? 'bank' : 'pdf');
   review.removed = res.removed; review.pdf = { pages: r.pages, scanned: r.scanned };
@@ -330,18 +342,18 @@ function renderPaste(el) {
   el.innerHTML = `<section class="card">
       <div class="card-h"><h2>הדבקת טקסט</h2><button class="btn small ghost" id="back" type="button">${ic('caret-right')}חזרה</button></div>
       <ol class="how">
-        ${ios ? `<li>פתח את צילום המסך באפליקציית התמונות ולחץ על כפתור "טקסט חי".</li><li>לחץ "העתק הכל" וחזור לכאן.</li>`
-          : `<li>פתח את צילום המסך ב-Google Photos, לחץ על Lens ואז "טקסט".</li><li>בחר את כל הטקסט, העתק וחזור לכאן.</li>`}
-        <li>הדבק בתיבה. אפשר להדביק כמה צילומים ברצף.</li></ol>
-      <div class="field"><label for="paste-t">הטקסט שהעתקת</label><textarea id="paste-t" rows="9" placeholder="שופרסל דיל&#10;03.11.26 14:32&#10;₪214.90">${esc(pasted)}</textarea></div>
-      <button class="btn primary wide" id="paste-go" type="button">${ic('sparkle')}מצא את העסקאות</button>
+        ${ios ? `<li>תמונות ← צילום המסך ← "טקסט חי" ← "העתק הכול"</li>`
+          : `<li>Google Photos ← צילום המסך ← Lens ← "טקסט" ← העתקה</li>`}
+        <li>הדבקה כאן. אפשר כמה צילומים ברצף.</li></ol>
+      <div class="field"><label for="paste-t">הטקסט</label><textarea id="paste-t" rows="9" placeholder="שופרסל דיל&#10;03.11.26 14:32&#10;₪214.90">${esc(pasted)}</textarea></div>
+      <button class="btn primary wide" id="paste-go" type="button">${ic('sparkle')}חיפוש קניות</button>
       <div id="paste-err"></div></section>`;
   $('#back', el).onclick = () => { mode = null; pasted = ''; render(el); };
   const ta = $('#paste-t', el);
   ta.oninput = () => { pasted = ta.value; };
   $('#paste-go', el).onclick = () => {
     const res = parseStatement(ta.value);
-    if (!res.rows.length) { $('#paste-err', el).innerHTML = `<div class="notice bad">${ic('warning')}<span>לא מצאתי עסקאות בטקסט. ודא שהעתקת את רשימת העסקאות עם הסכומים.</span></div>`; return; }
+    if (!res.rows.length) { $('#paste-err', el).innerHTML = `<div class="notice bad">${ic('warning')}<span>לא נמצאו קניות בטקסט.</span></div>`; return; }
     pasted = ''; ta.value = '';
     review0card = null; buildReview([res.rows], 'paste'); review.removed = res.removed; mode = 'review'; render(el);
   };
@@ -353,11 +365,14 @@ function toRow(x, source) {
   let kind = x.kind || 'expense';
   const merchant = cleanField(x.merchant) || 'ללא שם';
   if (kind === 'expense' && source === 'bank' && looksLikeCardPayment(merchant)) kind = 'card-payment';
-  const fx = kind === 'expense' ? matchFixed(merchant, S.fixed) : null;
+  const fx = kind === 'expense' ? matchFixed(merchant, S.fixed.filter(f => !f.until)) : null;
+  const bankRow = source === 'bank' || x.src === 'bank'; // a "כרטיס ויזה 4580" line in a bank file is not the card of every row
+  const far = d => !d || d < isoOf(new Date(new Date().getFullYear() - 3, 0, 1)) || d > isoOf(new Date(Date.now() + 400 * 864e5));
+  if (!x.suspect && (Math.abs(Number(x.amount)) > 100000 || far(x.date))) x.suspect = 'range'; // ₪9,999,999 or a 2099 date: check first
   const cls = isPlaceholder(merchant) ? { cat: 'other', conf: 0, why: 'pending' } : classify(merchant, { rules: S.rules, ids, cats: S.categories, history: HIST || (HIST = historyOf(state.tx)) });
-  return { id: uid(), card: /^\d{4}$/.test(x.card || '') ? x.card : (review0card || null), date: x.date, time: x.time || null, merchant, place: x.place || placeOf(merchant), amount: x.amount, kind,
+  return { id: uid(), src: x.src || null, card: bankRow ? null : /^\d{4}$/.test(x.card || '') ? x.card : (review0card || null), date: installmentDate(x.date, x.installment, x.chargeDate), time: x.time || null, merchant, place: x.place || placeOf(merchant), amount: x.amount, kind,
     category: cls.conf >= AUTO ? cls.cat : 'other', auto: cls.conf >= AUTO && cls.why !== 'rule' ? cls.why : null, installment: x.installment || null, foreign: !!x.foreign,
-    note: cleanField(x.note, 120), fixedId: fx ? fx.id : null, on: !x.suspect && !(x.dateGuessed && !/[\u0590-\u05FF]{2}/.test(merchant)), suspect: x.suspect ? 'date' : null, dup: null, guessed: !!x.dateGuessed, dateGuessed: !!x.dateGuessed, origDate: x.date, chargeDate: x.chargeDate || null, pending: isPlaceholder(merchant) };
+    note: cleanField(x.note, 120), fixedId: fx ? fx.id : null, on: !x.suspect && !(x.dateGuessed && !/[\u0590-\u05FF]{2}/.test(merchant)), suspect: x.suspect ? (x.suspect === 'range' ? 'range' : 'date') : null, dup: null, guessed: !!x.dateGuessed, dateGuessed: !!x.dateGuessed, origDate: x.date, chargeDate: x.chargeDate || null, pending: isPlaceholder(merchant) };
 }
 let HIST = null;
 function buildReview(groupsRaw, source) {
@@ -399,25 +414,26 @@ function renderReview(el) {
       <div class="card-h"><h2>בדיקה לפני שמירה</h2><button class="btn small ghost" id="rv-cancel" type="button">${ic('x')}ביטול</button></div>
       <div class="rv-stats">
         ${R.length - dups ? `<span class="chip good">${ic('check')}${R.length - dups} חדשות</span>` : `<span class="chip">אין עסקאות חדשות</span>`}
-        ${dups ? `<span class="chip warn">${ic('copy')}${dups} כבר קיימות - סוננו</span>` : ''}
+        ${dups ? `<span class="chip warn">${ic('copy')}${dups === 1 ? 'כפילות אחת סוננה' : `${dups} כפילויות סוננו`}</span>` : ''}
         ${review.removed ? `<span class="chip lilac">${ic('shield')}${review.removed} פרטים רגישים נמחקו</span>` : ''}
         ${review.failed ? `<span class="chip">${review.failed} צילומים לא נקראו</span>` : ''}
+        ${review.skipped ? `<span class="chip">${review.skipped} שורות לא נקלטו</span>` : ''}
       </div>
-      ${review.cardFixes ? `<p class="hint">${ic('refresh')} ${review.cardFixes} עסקאות שכבר שמורות יתעדכנו לפי הצילום (כרטיס, תאריך שלא נקרא קודם, או שם העסק במקום "טרם נקלט").</p>` : ''}
+      ${review.cardFixes ? `<p class="hint">${ic('refresh')} ${review.cardFixes} קניות שמורות יתעדכנו לפי הצילום.</p>` : ''}
       ${review.failedFiles && review.failedFiles.length ? `<div class="notice bad">${ic('warning')}<span>לא נקראו: ${review.failedFiles.map(esc).join(' · ')}</span></div>` : ''}
-      ${review.pdf ? `<p class="hint">${ic('info')} נקראו ${review.pdf.pages} עמודים${review.pdf.scanned ? ` (${review.pdf.scanned} סרוקים - בדוק את הסכומים)` : ''}. הקובץ עצמו לא נשמר.</p>` : ''}
-      ${review.source === 'screenshot' ? `<p class="hint">${ic('shield')} הצילומים כבר נמחקו מהזיכרון. בדוק שהשמות והסכומים נכונים - הקריאה מצילום לא תמיד מושלמת.</p>` : ''}
+      ${review.pdf ? `<p class="hint">${ic('info')} נקראו ${review.pdf.pages} עמודים${review.pdf.scanned ? ` (${review.pdf.scanned} סרוקים, כדאי לעבור על הסכומים)` : ''}. הקובץ עצמו לא נשמר.</p>` : ''}
+      ${review.source === 'screenshot' ? `<p class="hint">${ic('shield')} כדאי לעבור על השמות והסכומים.</p>` : ''}
       ${fileBar}
-      ${dups ? `<button class="link-btn left" id="rv-showdup" type="button">${review.showDup ? 'הסתר' : 'הצג'} את מה שסונן</button>` : ''}
+      ${dups ? `<button class="link-btn left" id="rv-showdup" type="button">${review.showDup ? 'להסתיר' : 'להציג'} את מה שסונן</button>` : ''}
     </section>
     <div class="rev">${R.map((r, i) => groupHead(R, i) + ((r.dup && !review.showDup) ? '' : `<div class="rev-row ${r.on ? '' : 'off'}" data-i="${i}">
       <input type="checkbox" data-k="on" ${r.on ? 'checked' : ''} aria-label="לשמור את ${esc(r.merchant)}">
       <div class="rev-main">
-        <div class="rev-top"><b class="rev-name">${esc(r.merchant)}</b><b class="rev-amt">${money(r.amount, 'auto')}</b></div>
+        <div class="rev-top"><b class="rev-name"><bdi>${esc(r.merchant)}</bdi></b><b class="rev-amt">${money(r.amount, 'auto')}</b></div>
         <div class="rev-meta">${ic('calendar')}<span>${shortDate(r.date)}${r.time ? ' · ' + esc(r.time) : ''}</span>${r.place ? `<span>· ${esc(r.place)}</span>` : ''}${r.card ? `<span class="chip">${ic('card')}${esc(r.card)}</span>` : ''}
           ${r.dup ? `<span class="chip warn">${r.dup === 'saved' ? 'כבר שמורה' : 'בצילום אחר'}</span>` : ''}
-          ${r.fixedId ? `<span class="chip lilac">${ic('lock')}קבועה</span>` : ''}${r.kind === 'card-payment' ? `<span class="chip">${ic('card')}חיוב האשראי - לא נספר</span>` : ''}${r.kind === 'income' ? `<span class="chip good">הכנסה</span>` : ''}${r.kind === 'expense' && r.category === 'refund' ? `<span class="chip back">${ic('arrow-u-up-left')}חזר · לא נספר</span>` : ''}${r.pending ? `<span class="chip">${ic('info')}טרם נקלט - השם יתעדכן בצילום הבא</span>` : r.kind === 'expense' && r.category === 'other' ? `<span class="chip warn">${ic('question')}בחר קטגוריה</span>` : r.auto ? `<span class="chip good">${ic('sparkle')}סווג לבד</span>` : ''}${r.installment ? `<span class="chip">תשלום ${esc(r.installment)}</span>` : ''}
-          ${r.foreign ? `<span class="chip peach">מט"ח</span>` : ''}${r.suspect ? `<span class="chip bad-soft">${ic('warning')}בדוק סכום</span>` : ''}${r.guessed ? `<span class="chip warn">בדוק תאריך</span>` : ''}${r.amount < 0 ? `<span class="chip good">זיכוי</span>` : ''}</div>
+          ${r.fixedId ? `<span class="chip lilac">${ic('lock')}קבועה</span>` : ''}${r.kind === 'card-payment' ? `<span class="chip">${ic('card')}חיוב האשראי - לא נספר</span>` : ''}${r.kind === 'income' ? `<span class="chip good">הכנסה</span>` : ''}${r.kind === 'expense' && r.category === 'refund' ? `<span class="chip back">${ic('arrow-u-up-left')}חזר · לא נספר</span>` : ''}${r.pending ? `<span class="chip">${ic('info')}טרם נקלט - השם יתעדכן בצילום הבא</span>` : r.kind === 'expense' && r.category === 'other' ? `<span class="chip warn">${ic('question')}קטגוריה?</span>` : r.auto ? `<span class="chip good">${ic('sparkle')}סווג לבד</span>` : ''}${r.installment ? `<span class="chip">תשלום ${esc(r.installment)}</span>` : ''}
+          ${r.foreign ? `<span class="chip peach">מט"ח</span>` : ''}${r.suspect ? `<span class="chip bad-soft">${ic('warning')}${r.suspect === 'range' ? 'סכום ותאריך?' : 'סכום?'}</span>` : ''}${r.guessed ? `<span class="chip warn">תאריך?</span>` : ''}${r.amount < 0 ? `<span class="chip good">חזר</span>` : ''}</div>
         <div class="rev-cat" ${r.kind === 'expense' ? '' : 'hidden'}><select data-k="category" aria-label="קטגוריה">${catOptions(r.category)}</select></div>
         <details class="rev-edit"><summary>${ic('pencil')}תיקון</summary><div class="rev-f">
           <div class="field wide"><label for="rv-m-${i}">שם</label><input id="rv-m-${i}" type="text" data-k="merchant" value="${esc(r.merchant)}"></div>
@@ -434,7 +450,7 @@ function renderReview(el) {
   $('#rv-cancel', el).onclick = () => { review = null; mode = null; render(el); };
   $$('[data-gcard]', el).forEach(inp => inp.addEventListener('change', () => {
     const g = +inp.dataset.gcard, v = inp.value.replace(/\D/g, '');
-    if (v && v.length !== 4) { toast('רושמים בדיוק 4 ספרות'); return; }
+    if (v && v.length !== 4) { toast('4 ספרות בדיוק'); return; }
     R.filter(r => r.g === g).forEach(r => (r.card = v || null)); renderReview(el);
     toast(v ? `העסקאות ${review.groups > 1 ? 'בצילום הזה ' : ''}סומנו בכרטיס ${v}` : 'הכרטיס הוסר');
   }));
@@ -462,7 +478,7 @@ function groupHead(R, i) {
   if (review.source === 'bank') return '';
   const r = R[i]; if (i > 0 && R[i - 1].g === r.g) return '';
   const rows = R.filter(x => x.g === r.g), card = mainCard(rows), shown = rows.filter(x => !x.dup || review.showDup).length;
-  return `<div class="grp-h"><span class="c4-ic">${ic('card')}</span><div class="grp-t"><b>${review.groups > 1 ? `${review.files ? 'קובץ' : 'צילום'} ${r.g + 1}` : 'הכרטיס ששילם'}</b><small>${shown} עסקאות${rows.length > shown ? ` · ${rows.length - shown} כבר שמורות` : ''}</small></div>
+  return `<div class="grp-h"><span class="c4-ic">${ic('card')}</span><div class="grp-t"><b>${review.groups > 1 ? `${review.files ? 'קובץ' : 'צילום'} ${r.g + 1}` : 'הכרטיס ששילם'}</b><small>${shown === 1 ? 'קנייה אחת' : `${shown} קניות`}${rows.length > shown ? ` · ${rows.length - shown === 1 ? 'אחת כבר שמורה' : `${rows.length - shown} כבר שמורות`}` : ''}</small></div>
     <div class="field"><label for="g-card-${r.g}">4 ספרות</label><input id="g-card-${r.g}" data-gcard="${r.g}" type="text" inputmode="numeric" maxlength="4" value="${esc(card)}" placeholder="${card ? '' : '----'}"></div></div>`;
 }
 /** The card most of the rows were read with (from the top of the screenshot or the file title). */
@@ -498,15 +514,16 @@ function save(el) {
   let learned = false;
   for (const r of chosen) if (r.touched && r.kind === 'expense' && r.category !== 'refund') { state.settings.rules[normMerchant(r.merchant)] = r.category; learned = true; }
   if (learned) persist();
-  upsertTx(chosen.map((r, i) => ({ id: r.id, date: r.date, chargeDate: r.chargeDate || undefined, dateGuessed: r.dateGuessed && r.date === r.origDate ? true : undefined, time: /^\d{2}:\d{2}$/.test(r.time || '') ? r.time : null, merchant: cleanField(r.merchant), place: cleanField(r.place, 40),
+  const stored = upsertTx(chosen.map((r, i) => ({ id: r.id, date: r.date, chargeDate: r.chargeDate || undefined, dateGuessed: r.dateGuessed && r.date === r.origDate ? true : undefined, time: /^\d{2}:\d{2}$/.test(r.time || '') ? r.time : null, merchant: cleanField(r.merchant), place: cleanField(r.place, 40),
     card: /^\d{4}$/.test(r.card || '') ? r.card : null, amount: num(r.amount), kind: r.kind, category: r.category, fixedId: r.kind === 'expense' ? r.fixedId : null, installment: r.installment,
-    foreign: r.foreign, note: r.note, source: review.source, added: now + i })));
+    foreign: r.foreign, note: r.note, source: r.src || review.source, added: now + i })));
   const fix = review.rows.filter(r => r.dup === 'saved').map(savedFix).filter(Boolean);
   if (fix.length) upsertTx(fix);
-  const keys = [...new Set(chosen.map(r => txKey({ ...r, source: review.source }, state.settings)))].sort();
+  const keys = [...new Set(chosen.map(r => txKey({ ...r, source: r.src || review.source }, state.settings)))].sort();
   if (keys.length && !keys.includes(state.ui.curKey)) state.ui.curKey = keys[keys.length - 1];
   review = null; mode = null; fileCtx = null;
-  toast(`נשמרו ${chosen.length} תנועות${fix.length ? ` · ${fix.length} קיימות עודכנו` : ''}`);
+  const lost = chosen.length - stored;
+  toast(`נשמרו ${stored} תנועות${fix.length ? ` · ${fix.length} עודכנו` : ''}${lost ? ` · ${lost} לא נשמרו (תאריך שגוי)` : ''}`);
   location.hash = 'home';
   changed();
 }

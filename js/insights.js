@@ -31,23 +31,24 @@ export function monthInsights(settings, tx, key, today = new Date()) {
       if (id === 'other') continue;
       const a = C.byCat[id] || 0, b = prev.by[id] || 0, d = a - b;
       if (b > 0 && d >= 150 && d / b >= 0.25 && (!up || d > up.d)) up = { id, d, p: d / b };
-      if (b > 0 && -d >= 100 && -d / b >= 0.15 && (!down || -d > down.d)) down = { id, d: -d, p: -d / b };
+      if (a > 0 && b > 0 && -d >= 100 && -d / b >= 0.15 && (!down || -d > down.d)) down = { id, d: -d, p: -d / b };
     }
-    if (up) out.push({ tone: 'alert', icon: 'trend-up', text: `על "${name(up.id)}" הוצאת עד עכשיו ₪${Math.round(up.d).toLocaleString('he-IL')} יותר מבאותה נקודה בחודש שעבר (${Math.round(up.p * 100)}%+).` });
-    if (down) out.push({ tone: 'good', icon: 'trend-down', text: `ההוצאות על "${name(down.id)}" ירדו ב-${Math.round(down.p * 100)}% לעומת החודש שעבר. כל הכבוד!` });
+    if (up) out.push({ tone: 'alert', icon: 'trend-up', text: `${name(up.id)}: ₪${Math.round(up.d).toLocaleString('he-IL')} יותר מבאותה נקודה בחודש שעבר` });
+    if (down) out.push({ tone: 'good', icon: 'trend-down', text: `${name(down.id)}: ירידה של ${Math.round(down.p * 100)}% מהחודש שעבר` });
   }
 
   // eating out tip
-  const food = Object.entries(C.byCat).filter(([id]) => FOOD.has(id)).reduce((a, [, v]) => a + v, 0);
+  const cap = Math.max(500, (C.available || 0) * 0.25); // one-off big purchases are not a habit
+  const food = C.variable.filter(t => FOOD.has(t.category) && t.amount < cap).reduce((a, t) => a + t.amount, 0);
   if (food >= 300 && C.spent > 0 && food / C.spent >= 0.12) {
     const half = Math.round(food / 2 / 10) * 10;
-    out.push({ tone: 'tip', icon: 'piggy', text: `החודש יצאו ₪${Math.round(food).toLocaleString('he-IL')} על אוכל בחוץ. חצי מזה (בערך ₪${half.toLocaleString('he-IL')}) יכול לעבור לחיסכון.` });
+    out.push({ tone: 'tip', icon: 'piggy', text: `₪${Math.round(food).toLocaleString('he-IL')} על אוכל בחוץ החודש. חצי מזה הוא ₪${half.toLocaleString('he-IL')} לחיסכון.` });
   }
 
   // expected surplus -> goal
   if (C.isCurrent && C.elapsed >= 5 && C.projectedEnd > 200 && settings.goals.length) {
     const g = settings.goals.find(x => x.target > x.saved) || settings.goals[0];
-    out.push({ tone: 'good', icon: 'target', text: `צפוי לך עודף של כ-₪${Math.round(C.projectedEnd).toLocaleString('he-IL')} בסוף החודש. אפשר להעביר אותו ל"${g.name || 'יעד החיסכון'}".` });
+    out.push({ tone: 'good', icon: 'target', text: `בקצב הזה יישארו כ-₪${Math.round(C.projectedEnd).toLocaleString('he-IL')} בסוף החודש. אפשר להעביר אותם ל"${g.name || 'היעד'}".` });
   }
 
   const order = { alert: 0, tip: 1, good: 2 };
@@ -72,7 +73,8 @@ export function needsCategory(settings, tx, key) {
 }
 
 // Payment apps: the name says nothing about what was bought, so a choice applies only to that one purchase.
-export const isGenericMerchant = m => /bit|ביט|paybox|פייבוקס|paypal|פייפאל|apple ?pay|google ?pay|העברה|העברת|pepper ?pay/i.test(String(m || ''));
+// one definition for "a payment app, the name says nothing" (it lives in categorize.js, with word boundaries)
+export { isGeneric as isGenericMerchant } from './categorize.js';
 
 /**
  * Days in a row (ending yesterday) where spending stayed within the daily allowance of that month.
@@ -112,7 +114,7 @@ export function catBreakdown(settings, tx, key, today = new Date()) {
   const C = monthSummary(settings, tx, key, today), P = monthSummary(settings, tx, shiftKey(key, -1), today);
   const known = new Set((settings.categories || []).map(c => c.id));
   const catOf = t => (t.category && known.has(t.category) ? t.category : 'other');
-  const day = d => Math.round((new Date(d + 'T12:00') - P.start) / 864e5); // day index inside last month
+  const day = d => Math.floor((new Date(d + 'T12:00') - P.start) / 864e5); // 0-based day inside last month (day 1 = 0)
   const sumBy = (list, f = () => true) => { const o = {}; for (const t of list) if (f(t)) o[catOf(t)] = (o[catOf(t)] || 0) + t.amount; return o; };
   const now = sumBy(C.variable), cnt = {};
   for (const t of C.variable) cnt[catOf(t)] = (cnt[catOf(t)] || 0) + 1;

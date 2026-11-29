@@ -1,6 +1,6 @@
 // Offline support + "share to Shefa". A new version waits until the user taps "עדכון".
 const VERSION = 'shefa-2.3.0';
-const RUNTIME = 'shefa-engine'; // OCR engine files, cached on first use
+const RUNTIME = 'shefa-engine-t5.1.1-p6.2.108'; // OCR/PDF engine; must follow the versions in .github/workflows/pages.yml // OCR engine files, cached on first use
 const INBOX = 'shefa-inbox';    // shared screenshots, deleted as soon as the app reads them
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css', 'assets/icons.svg',
@@ -12,13 +12,19 @@ const FILES = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)));
+  // cache: 'reload' - always the files of THIS version from the server, never an older copy from the browser's cache
+  e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
     .then(keys => Promise.all(keys.filter(k => k !== VERSION && k !== RUNTIME && k !== INBOX).map(k => caches.delete(k))))
+    .then(() => sweepInbox())
     .then(() => self.clients.claim()));
 });
+/** Shared screenshots that were never opened are deleted after 10 minutes. */
+async function sweepInbox(c) {
+  try { c = c || await caches.open(INBOX); for (const r of await c.keys()) { const m = await c.match(r); if (!m || Date.now() - +(m.headers.get('x-at') || 0) > 600000) await c.delete(r); } } catch { }
+}
 self.addEventListener('message', e => { if (e.data === 'skip-waiting') self.skipWaiting(); });
 
 self.addEventListener('fetch', e => {
@@ -29,11 +35,15 @@ self.addEventListener('fetch', e => {
   if (e.request.method === 'POST' && url.pathname.endsWith('/share-target')) {
     e.respondWith((async () => {
       try {
+        // a share from the phone's gallery has no Origin (or our own); a form on another website must not fill the inbox
+        const origin = e.request.headers.get('origin'), site = e.request.headers.get('sec-fetch-site');
+        if ((origin && origin !== location.origin && origin !== 'null') || (site && !['same-origin', 'none'].includes(site))) throw new Error('foreign');
         const form = await e.request.formData();
         const c = await caches.open(INBOX);
+        await sweepInbox(c);
         let i = 0;
         for (const f of form.getAll('shots')) {
-          if (f && typeof f === 'object' && /^image\//.test(f.type) && f.size < 25 * 1024 * 1024 && i < 20) {
+          if (f && typeof f === 'object' && /^image\//.test(f.type) && f.size < 15 * 1024 * 1024 && i < 20) {
             await c.put(new Request(`inbox/${Date.now()}-${i++}`), new Response(f, { headers: { 'content-type': f.type, 'x-at': String(Date.now()) } }));
           }
         }

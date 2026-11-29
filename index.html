@@ -7,7 +7,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Stashwise</title>
-<meta name="description" content="ניהול תקציב חודשי פרטי ומוצפן - כמה נשאר להוציא, חיסכון, הוצאות קבועות ותקציב לקטגוריות.">
+<meta name="description" content="כמה אפשר להוציא היום. פרטי ומוצפן, בלי חשבון.">
 <meta name="theme-color" content="#FFFFFF">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -23,14 +23,17 @@
 <div id="lock" class="lock" hidden></div>
 
 <div id="app" hidden>
-  <div id="update-bar" class="update-bar" hidden>
+  <div id="update-bar" class="update-bar" role="status" hidden>
     <span>גרסה חדשה של Stashwise מוכנה.</span><button class="btn small" id="update-go" type="button">עדכון</button>
+  </div>
+  <div id="save-bar" class="update-bar warn" role="alert" hidden>
+    <span>השמירה נכשלה</span><button class="btn small" id="save-retry" type="button">לנסות שוב</button><button class="btn small" id="save-backup" type="button">גיבוי</button>
   </div>
   <header class="top">
     <div class="brand"><span class="logo"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg#wallet"></use></svg></span><span>Stashwise</span></div>
     <div id="month-bar" class="month">
       <button id="m-prev" type="button" aria-label="החודש הקודם"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg#caret-right"></use></svg></button>
-      <span class="m-mid"><b id="m-label"></b><small id="m-range"></small></span>
+      <span class="m-mid" aria-live="polite"><b id="m-label"></b><small id="m-range"></small></span>
       <button id="m-next" type="button" aria-label="החודש הבא"><svg class="ic" aria-hidden="true"><use href="assets/icons.svg#caret-left"></use></svg></button>
       <button id="m-today" class="m-today" type="button" aria-label="חזרה להיום" hidden><svg class="ic" aria-hidden="true"><use href="assets/icons.svg#arrow-u-up-left"></use></svg></button>
     </div>
@@ -53,6 +56,7 @@
 </div>
 <div id="sheet-root"></div>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<div id="sr-live" class="sr" aria-live="polite"></div>
 <noscript><p style="padding:24px">Stashwise צריכה JavaScript כדי לעבוד.</p></noscript>
 <script type="module" src="js/app.js"></script>
 </body>

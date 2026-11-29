@@ -29,14 +29,19 @@ export function savingsAmount(settings, income) {
 export const REFUND = 'refund';
 export const isRefund = t => t.category === REFUND && t.kind !== 'income' && t.kind !== 'card-payment';
 /** A credit-card purchase (it is paid on next month's charge day). */
-export const isCardTx = t => t.kind === 'expense' && (/^\d{4}$/.test(t.card || '') || ['shots', 'card', 'pdf', 'paste'].includes(t.source));
+export const isCardTx = t => t.kind === 'expense' && (/^\d{4}$/.test(t.card || '') || ['shots', 'screenshot', 'card', 'pdf', 'paste'].includes(t.source));
 /** The budget month a transaction counts in. With "byCharge", card purchases count when the card is charged. */
 /** A salary-size income (or a salary slip). It funds the month it arrives for, even if it came a few days early. */
 export const isSalary = (t, settings = {}) => t.kind === 'income' && (t.source === 'payslip' || Number(t.amount) >= Math.max(1500, (Number(settings.income) || 0) * 0.4));
 export function txKey(t, settings = {}) {
   const sd = settings.startDay || 1;
   // the salary of the 1st sometimes lands on the 28th-31st (weekends, holidays): it still belongs to the month it is for
-  if (t.date && isSalary(t, settings)) { const d = new Date(t.date + 'T12:00'); d.setDate(d.getDate() + 5); return budgetKeyOf(isoOf(d), sd); }
+  if (t.date && isSalary(t, settings)) {
+    const k = budgetKeyOf(t.date, sd), { end } = periodOf(k, sd);
+    const daysToEnd = Math.round((end - new Date(t.date + 'T00:00')) / DAY);
+    if (daysToEnd <= 3) return shiftKey(k, 1); // came 1-4 days before the month it is for (weekend, holiday)
+    return k;
+  }
   if (settings.byCharge && isCardTx(t)) return t.chargeDate ? budgetKeyOf(t.chargeDate, sd) : shiftKey(budgetKeyOf(t.date, sd), 1);
   return budgetKeyOf(t.date, sd);
 }
@@ -54,13 +59,34 @@ const sum = (list, f = t => t.amount) => list.reduce((a, t) => a + (Number(f(t))
  */
 export function incomeOf(settings, allTx, key) {
   const incomeIn = k => allTx.filter(t => t.kind === 'income' && !t.ignored && t.date && txKey(t, settings) === k);
+  // a "salary" is salary-size, or an income of 1500+ that comes back (about the same amount) in 2 of the last 3 months:
+  // the salary of a second earner. A one-off transfer is neither, so it is simply added on top.
+  const pastAll = [1, 2, 3].map(n => incomeIn(shiftKey(key, -n)));
+  const recurs = a => a >= 1500 && pastAll.filter(l => l.some(t => Math.abs(t.amount - a) <= a * 0.15)).length >= 2;
+  const sal = t => isSalary(t, settings) || recurs(Number(t.amount));
   const planned = Number(settings.income) || 0;
-  const past = [1, 2, 3].map(n => sum(incomeIn(shiftKey(key, -n)))).filter(v => v > 0);
-  const estimate = past.length ? Math.min(...past) : planned;
-  const now = incomeIn(key), actual = sum(now);
-  const arrived = now.some(t => t.source === 'payslip') || (estimate > 0 ? now.some(t => t.amount >= estimate * 0.5) : actual > 0);
-  if (arrived) return { income: actual, source: 'actual', estimate };
-  return { income: estimate + actual, source: past.length ? 'estimate' : 'planned', estimate };
+  // only salary-size income counts as "the salary": a month with just a small transfer is not "the lowest salary"
+  const past = pastAll.map(l => l.filter(sal)).filter(l => l.length);
+  const estimate = past.length ? Math.min(...past.map(l => sum(l))) : planned;
+  const count = past.length ? Math.min(...past.map(l => l.length)) : 1; // how many salaries a month usually has (two earners = 2)
+  const now = incomeIn(key), salNow = now.filter(sal), got = sum(salNow), other = sum(now.filter(t => !sal(t)));
+  const slip = salNow.some(t => t.source === 'payslip');
+  const arrived = past.length
+    ? (salNow.length >= count && got >= estimate * 0.5) || got >= estimate || (slip && count <= 1)
+    : slip || (planned > 0 ? got >= planned * 0.5 : got > 0);
+  if (arrived) return { income: got + other, source: 'actual', estimate };
+  // still waiting: the cautious estimate (a salary that already came is part of it), plus any small extra income
+  return { income: Math.max(estimate, got) + other, source: past.length ? 'estimate' : 'planned', estimate };
+}
+
+/** The day a payment of an installment purchase is charged: payment k of n comes k-1 months after the purchase. */
+export function installmentDate(date, installment, chargeDate) {
+  if (chargeDate) return chargeDate;
+  const k = parseInt(String(installment || '').split('/')[0], 10);
+  if (!date || !(k > 1)) return date;
+  const [y, m, d] = date.split('-').map(Number);
+  const last = new Date(y, m - 1 + k, 0).getDate(); // last day of the target month
+  return isoOf(new Date(y, m - 1 + k - 1, Math.min(d, last)));
 }
 
 /**
@@ -68,15 +94,34 @@ export function incomeOf(settings, allTx, key) {
  * income  = this month's salary (see incomeOf)
  * remaining = income - fixed - savings - variable spending
  */
+// The home screen asks for the same month many times per render. The answer is remembered until the data changes:
+// store.js calls dataChanged() on every save and every change event.
+let GEN = 0;
+const memo = new WeakMap();
+export const dataChanged = () => { GEN++; };
 export function monthSummary(settings, allTx, key, today = new Date()) {
+  const mk = `${GEN}|${key}|${today.getFullYear()}-${today.getMonth()}-${today.getDate()}|${allTx.length}|${settings.startDay}|${settings.byCharge}`;
+  let bySet = memo.get(allTx); if (!bySet) memo.set(allTx, bySet = new WeakMap());
+  let m = bySet.get(settings); if (!m) bySet.set(settings, m = new Map());
+  if (m.has(mk)) return m.get(mk);
+  if (m.size > 60) m.clear();
+  const r = computeMonth(settings, allTx, key, today);
+  m.set(mk, r);
+  return r;
+}
+function computeMonth(settings, allTx, key, today) {
   const sd = settings.startDay || 1;
   const inPeriod = allTx.filter(t => t.date && txKey(t, settings) === key);
   const counted = inPeriod.filter(isCounted);
-  const variable = counted.filter(t => !t.fixedId);
+  // fixed expenses of this month: one that was deleted later still counts in the months before (its "until")
+  const fixedNow = (settings.fixed || []).filter(f => !f.until || key <= f.until);
+  const ended = new Set((settings.fixed || []).filter(f => f.until && key > f.until).map(f => f.id));
+  // a charge matched to a fixed expense is part of that fixed amount - unless the fixed expense had already ended
+  const variable = counted.filter(t => !t.fixedId || ended.has(t.fixedId));
   const actualIncome = sum(inPeriod.filter(t => t.kind === 'income' && !t.ignored));
   const plannedIncome = Number(settings.income) || 0;
   const inc = incomeOf(settings, allTx, key), income = inc.income;
-  const fixedTotal = sum(settings.fixed || []);
+  const fixedTotal = sum(fixedNow);
   const savings = savingsAmount(settings, income);
   const available = income - fixedTotal - savings;
   const spent = sum(variable);
@@ -94,7 +139,11 @@ export function monthSummary(settings, allTx, key, today = new Date()) {
 
   // A new user who starts in the middle of the month: the days before his first recorded purchase are not counted
   // as days he "did not spend". His money for the month is spread only over the days from then on.
-  const startIso = isoOf(start), hasHistory = allTx.some(t => t.date && t.date < startIso);
+  // "History" = purchases on 3+ days before this month, or one at least two weeks before. A salary that landed early,
+  // or one stray purchase from the last days of the previous month, is not history.
+  const startIso = isoOf(start), histIso = isoOf(new Date(start.getFullYear(), start.getMonth(), start.getDate() - 14));
+  const before = allTx.filter(t => t.date && t.date < startIso && t.kind !== 'income' && !t.ignored);
+  const hasHistory = before.some(t => t.date <= histIso) || new Set(before.map(t => t.date)).size >= 3;
   let skipDays = 0;
   if (!hasHistory && !settings.fullMonth && elapsed > 0) {
     const lastIso = isoOf(t0 > end ? end : t0);
@@ -132,7 +181,6 @@ export function monthSummary(settings, allTx, key, today = new Date()) {
   const known = new Set((settings.categories || []).map(c => c.id));
   const catOf = t => (t.category && (!known.size || known.has(t.category)) ? t.category : 'other');
   for (const t of variable) byCat[catOf(t)] = (byCat[catOf(t)] || 0) + t.amount;
-  const allocated = sum((settings.categories || []).filter(c => c.id !== REFUND), c => c.budget);
   const fixedSeen = new Set(counted.filter(t => t.fixedId).map(t => t.fixedId));
   const back = inPeriod.filter(t => isRefund(t) && !t.ignored);
   const refunded = sum(back.filter(t => t.amount > 0));
@@ -140,7 +188,7 @@ export function monthSummary(settings, allTx, key, today = new Date()) {
   return {
     key, inPeriod, variable, plannedIncome, actualIncome, income, incomeSource: inc.source, incomeEstimate: inc.estimate, fixedTotal, savings, available, spent, remaining, locked, locks,
     start, end, total, elapsed, daysLeft, skipDays, tailFrom, tailDays, gapDays, untracked, daily, weekly, expectedByNow, status, isCurrent, projectedEnd,
-    byCat, allocated, unallocated: available - allocated, fixedSeen, refunded, refundCount: back.length,
+    byCat, fixedSeen, refunded, refundCount: back.length,
   };
 }
 
@@ -177,7 +225,10 @@ export function dailyBank(settings, allTx, key, today = new Date()) {
     if (C.tailDays && i >= C.tailFrom && i < C.elapsed) continue; // not recorded yet: neither saved nor spent
     const spent = byDay[iso] || 0, locked = byLock[iso] || 0, out = spent + locked;
     const allow = daily + saved;
-    days.push({ iso, spent: r2(spent), locked: r2(locked), daily: r2(daily), saved: r2(saved), allow: r2(allow), left: r2(allow - out) });
+    // money moved to savings uses only what was really free that day; if later imports show it was already spent,
+    // the gap is spread over the coming days (like overspending) instead of showing "you went over today"
+    const lockUsed = Math.min(locked, Math.max(0, allow - spent));
+    days.push({ iso, spent: r2(spent), locked: r2(locked), lockUsed: r2(lockUsed), daily: r2(daily), saved: r2(saved), allow: r2(allow), left: r2(allow - spent - lockUsed) });
     if (iso === todayIso || i === C.elapsed) break;
     if (!spent) zeroDays++;
     ({ saved, daily } = close(saved, daily, out, C.total - i));
@@ -189,7 +240,7 @@ export function dailyBank(settings, allTx, key, today = new Date()) {
     daily: t.daily,                  // today's daily amount (smaller than base only after overspending)
     saved: t.saved,                  // saved from earlier days, before today
     morning: t.allow,                // today you can = daily + saved
-    spentToday: t.spent, lockedToday: t.locked,
+    spentToday: t.spent, lockedToday: t.locked, lockUsedToday: t.lockUsed,
     balance: t.left,                 // still possible today (negative = over today's amount)
     tomorrow: next ? r2(next.saved + next.daily) : null,
     tomorrowSaved: next ? r2(next.saved) : null, tomorrowDaily: next ? r2(next.daily) : null,

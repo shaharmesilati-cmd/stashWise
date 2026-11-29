@@ -15,7 +15,7 @@ function summaryHTML() {
       <div class="stat"><span>קבועות</span><b>${money(C.fixedTotal)}</b></div>
       <div class="stat"><span>חיסכון</span><b>${money(C.savings)}</b></div>
       <div class="stat hl"><span>פנוי להוצאות</span><b>${money(C.available)}</b></div></div>
-    ${!C.income ? `<div class="unalloc">${ic('info')} הזן משכורת כדי לראות כמה פנוי להוצאות.</div>`
+    ${!C.income ? `<div class="unalloc">${ic('info')} חסרה משכורת</div>`
       : C.available <= 0 ? `<div class="unalloc bad">ההוצאות הקבועות והחיסכון גבוהים מההכנסה. אין סכום פנוי להוצאות.</div>` : ''}`;
 }
 function savingsLine() {
@@ -39,7 +39,7 @@ export function render(el) {
   el.innerHTML = `
   <section class="card"><div class="card-h"><h2>${ic('hand-coins')} הכנסה</h2></div>
     <div class="row2">
-      <div class="field"><label for="bd-inc">משכורת רגילה נטו (₪)</label><input id="bd-inc" type="number" inputmode="decimal" value="${S.income || ''}" placeholder="למשל 12000"></div>
+      <div class="field"><label for="bd-inc">משכורת חודשית (נטו)</label><input id="bd-inc" type="number" inputmode="decimal" value="${S.income || ''}" placeholder="למשל 12000"></div>
       <div class="field"><label for="bd-sd">חודש התקציב מתחיל ב-</label><select id="bd-sd">${Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}" ${S.startDay === i + 1 ? 'selected' : ''}>${i + 1} לחודש</option>`).join('')}</select></div>
       <div class="field" style="grid-column:1/-1"><label for="bd-bc">קנייה באשראי נספרת</label><select id="bd-bc">
         <option value="0" ${S.byCharge ? '' : 'selected'}>בחודש שבו קניתי</option>
@@ -48,7 +48,7 @@ export function render(el) {
     <div id="bd-sum">${summaryHTML()}</div></section>
 
   <section class="card"><div class="card-h"><h2>${ic('lock')} הוצאות קבועות</h2></div>
-    <div class="elist">${S.fixed.map(f => `<div class="erow fx">
+    <div class="elist">${S.fixed.filter(f => !f.until).map(f => `<div class="erow fx">
       <div class="field"><label for="fx-n-${f.id}">שם</label><input id="fx-n-${f.id}" type="text" data-fx="${f.id}" data-k="name" value="${esc(f.name)}" placeholder="שכר דירה"></div>
       <div class="field"><label for="fx-a-${f.id}">סכום</label><input id="fx-a-${f.id}" type="number" inputmode="decimal" data-fx="${f.id}" data-k="amount" value="${f.amount || ''}"></div>
       <div class="field kw"><label for="fx-k-${f.id}">מילה לזיהוי</label><input id="fx-k-${f.id}" type="text" data-fx="${f.id}" data-k="keyword" value="${esc(f.keyword)}" placeholder="לא חובה, למשל: נטפליקס"></div>
@@ -95,29 +95,52 @@ export function render(el) {
 
 function wire(el) {
   const S = state.settings;
-  $('#bd-inc', el).oninput = e => { S.income = num(e.target.value); save(); };
+  $('#bd-inc', el).oninput = e => { S.income = Math.max(0, num(e.target.value)); save(); };
   $('#bd-bc', el).onchange = e => { S.byCharge = e.target.value === '1'; persist(); changed('month'); toast(S.byCharge ? 'מעכשיו קנייה באשראי נספרת בחודש שבו הכסף יורד מהחשבון.' : 'מעכשיו קנייה נספרת בחודש שבו קנית.'); };
   $('#bd-sd', el).onchange = e => { S.startDay = +e.target.value; state.ui.curKey = budgetKeyOf(isoOf(new Date()), S.startDay); persist(); changed('month'); };
-  $('#sv-v', el).oninput = e => { S.savings.value = num(e.target.value); save(); };
+  $('#sv-v', el).oninput = e => { const v = Math.max(0, num(e.target.value)); S.savings.value = S.savings.mode === 'percent' ? Math.min(100, v) : v; save(); };
   $$('[data-svm]', el).forEach(b => b.onclick = () => {
     const to = b.dataset.svm; if (to === S.savings.mode) return;
     const inc = monthSummary(S, state.tx, nowKey()).income, v = S.savings.value || 0;
     S.savings.value = to === 'fixed' ? Math.round(inc * v / 100) : (inc ? Math.round(v / inc * 1000) / 10 : 0);
     S.savings.mode = to; persist(); render(el);
   });
-  $$('[data-fx]', el).forEach(i => i.oninput = () => { const f = S.fixed.find(x => x.id === i.dataset.fx); f[i.dataset.k] = i.dataset.k === 'amount' ? num(i.value) : i.value; save(); });
-  $$('[data-g]', el).forEach(i => i.oninput = () => { const g = S.goals.find(x => x.id === i.dataset.g); g[i.dataset.k] = i.dataset.k === 'name' ? i.value : num(i.value); save(); });
+  $$('[data-fx]', el).forEach(i => i.oninput = () => { const f = S.fixed.find(x => x.id === i.dataset.fx); f[i.dataset.k] = i.dataset.k === 'amount' ? Math.max(0, num(i.value)) : i.value; save(); });
+  $$('[data-g]', el).forEach(i => i.oninput = () => { const g = S.goals.find(x => x.id === i.dataset.g); g[i.dataset.k] = i.dataset.k === 'name' ? i.value : Math.max(0, num(i.value)); save(); });
   $$('[data-c]', el).forEach(i => i.oninput = () => { const c = S.categories.find(x => x.id === i.dataset.c); c[i.dataset.k] = i.value; save(); });
-  $$('[data-del-fx]', el).forEach(b => armConfirm(b, () => { S.fixed = S.fixed.filter(x => x.id !== b.dataset.delFx); persist(); render(el); }));
+  // a fixed expense that already matched purchases ends this month instead of vanishing, so past months stay as they were
+  $$('[data-del-fx]', el).forEach(b => armConfirm(b, () => {
+    const id = b.dataset.delFx, used = state.tx.some(t => t.fixedId === id);
+    S.fixed = used ? S.fixed.map(x => (x.id === id ? { ...x, until: nowKey() } : x)) : S.fixed.filter(x => x.id !== id);
+    persist(); render(el);
+  }));
   $$('[data-del-g]', el).forEach(b => armConfirm(b, () => { S.goals = S.goals.filter(x => x.id !== b.dataset.delG); persist(); render(el); }));
-  $$('[data-del-c]', el).forEach(b => armConfirm(b, () => { const gone = b.dataset.delC; S.categories = S.categories.filter(x => x.id !== gone); state.tx.forEach(t => { if (t.category === gone) t.category = 'other'; }); for (const k in S.rules) if (S.rules[k] === gone) delete S.rules[k]; persist(); render(el); toast('נמחקה. ההוצאות שלה עברו ל"שונות".'); }));
-  $$('[data-dep]', el).forEach(b => b.onclick = () => { const g = S.goals.find(x => x.id === b.dataset.dep); g.saved = Math.round((g.saved + g.monthly) * 100) / 100; persist(); render(el); toast(`כל הכבוד! ${fmt0(g.monthly)} ₪ נוספו ל"${g.name || 'יעד'}"`); });
+  $$('[data-del-c]', el).forEach(b => armConfirm(b, () => {
+    const gone = b.dataset.delC, at = S.categories.findIndex(x => x.id === gone), cat = S.categories[at];
+    const moved = state.tx.filter(t => t.category === gone).map(t => t.id), rules = Object.entries(S.rules).filter(([, v]) => v === gone);
+    S.categories = S.categories.filter(x => x.id !== gone);
+    state.tx.forEach(t => { if (t.category === gone) t.category = 'other'; });
+    for (const [k] of rules) delete S.rules[k];
+    persist(); render(el);
+    toast('הקטגוריה נמחקה. הקניות שלה עברו ל"שונות".', { label: 'ביטול', fn: () => {
+      S.categories.splice(at, 0, cat); const ids = new Set(moved);
+      state.tx.forEach(t => { if (ids.has(t.id)) t.category = gone; });
+      for (const [k, v] of rules) S.rules[k] = v;
+      persist(); changed('settings');
+    } });
+  }, 'לחיצה נוספת למחיקה'));
+  $$('[data-dep]', el).forEach(b => b.onclick = () => {
+    if (b.disabled) return; b.disabled = true;
+    const g = S.goals.find(x => x.id === b.dataset.dep), before = g.saved;
+    g.saved = Math.round((g.saved + g.monthly) * 100) / 100; persist(); render(el);
+    toast(`₪${fmt0(g.monthly)} נוספו ל"${g.name || 'היעד'}"`, { label: 'ביטול', fn: () => { g.saved = before; persist(); changed('settings'); } });
+  });
   $('#fx-add', el).onclick = () => { const f = { id: uid(), name: '', amount: 0, keyword: '' }; S.fixed.push(f); persist(); render(el); $('#fx-n-' + f.id).focus(); };
   $('#g-add', el).onclick = () => { const g = { id: uid(), name: '', target: 0, monthly: 0, saved: 0 }; S.goals.push(g); persist(); render(el); $('#g-n-' + g.id).focus(); };
   let icon = CAT_ICONS[CAT_ICONS.length - 1];
   $$('[data-ico]', el).forEach(b => b.onclick = () => { icon = b.dataset.ico; $$('[data-ico]', el).forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); }); });
   $('#nc-add', el).onclick = () => {
-    const name = $('#nc-n', el).value.trim(); if (!name) { toast('תן שם לקטגוריה'); return; }
+    const name = $('#nc-n', el).value.trim(); if (!name) { toast('חסר שם'); return; }
     addCategory(name, icon); render(el); toast('הקטגוריה נוספה');
   };
 }

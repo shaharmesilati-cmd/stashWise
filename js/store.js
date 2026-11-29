@@ -1,7 +1,7 @@
 // App state in memory while unlocked; persisted encrypted through vault.js.
 import * as vault from './vault.js';
-import { budgetKeyOf, isoOf, REFUND } from './calc.js';
-import { uid, num, toast } from './util.js';
+import { budgetKeyOf, isoOf, REFUND, dataChanged } from './calc.js';
+import { uid, num } from './util.js';
 
 export const CAT_COLORS = ['#22B573', '#FF8A4C', '#3D7BFA', '#F6B829', '#8B6CF6', '#F2559A', '#14B8C9', '#F15B5B', '#5B6CFF', '#E5A00D', '#7E8AA3', '#84C341'];
 const OLD_COLORS = ['#21A38A', '#F2865E', '#5B8DEF', '#E9B23C', '#9C7FE3', '#E35D7A', '#4CAF7D', '#2AA7C9', '#D46FB5', '#A98467', '#7D8C99', '#F0A04B'];
@@ -13,40 +13,38 @@ const DEFAULT_CATS = [
 ];
 export function defaultSettings() {
   return {
-    name: '', income: 0, startDay: 1, savings: { mode: 'percent', value: 10 }, goals: [], fixed: [], rules: {}, autoLockMin: 5,
-    categories: DEFAULT_CATS.map(([id, name, icon, weight], i) => ({ id, name, icon, weight, budget: 0, color: id === 'refund' ? '#14B8C9' : CAT_COLORS[i] })),
+    name: '', income: 0, startDay: 1, savings: { mode: 'percent', value: 10 }, goals: [], fixed: [], rules: {}, autoLockMin: 5, locks: [],
+    categories: DEFAULT_CATS.map(([id, name, icon, weight], i) => ({ id, name, icon, color: id === 'refund' ? '#14B8C9' : CAT_COLORS[i] })),
   };
 }
 const str = (v, max = 80) => String(v ?? '').slice(0, max);
+const isObj = x => !!x && typeof x === 'object';
+const pos = v => Math.max(0, num(v)); // money in the budget screen is never negative
 export function normalizeSettings(d) {
   const s = defaultSettings();
   if (!d || typeof d !== 'object') return s;
   s.name = str(d.name, 30);
-  s.income = num(d.income);
+  s.income = pos(d.income);
   s.startDay = Math.min(28, Math.max(1, parseInt(d.startDay) || 1));
   s.autoLockMin = [1, 5, 15, 30].includes(+d.autoLockMin) ? +d.autoLockMin : 5;
   s.lastBackup = Number(d.lastBackup) || 0;
   s.byCharge = d.byCharge === true;
-  const bk = d.bank && typeof d.bank === 'object' ? d.bank : {};
-  s.bank = { key: /^\d{4}-\d{2}$/.test(bk.key || '') ? bk.key : '', best: Number(bk.best) || 0, hit: Array.isArray(bk.hit) ? bk.hit.map(Number).filter(n => n > 0).slice(0, 20) : [],
-    pledge: validISO(bk.pledge) ? bk.pledge : null, wins: Math.max(0, Math.floor(Number(bk.wins) || 0)) };
+  s.closed = /^\d{4}-\d{2}$/.test(d.closed || '') ? d.closed : ''; // the last month whose summary card was handled
   s.locks = (Array.isArray(d.locks) ? d.locks : []).filter(l => l && validISO(l.date) && Number(l.amount) > 0).map(l => ({ id: String(l.id || uid()), date: l.date, amount: Math.round(Number(l.amount)) })).slice(-600);
-  const w = d.wish && typeof d.wish === 'object' ? d.wish : null;
-  s.wish = w && Number(w.price) > 0 ? { name: String(w.name || '').trim().slice(0, 40) || 'המשאלה שלי', price: Math.round(Number(w.price)) } : null;
-  if (d.savings) s.savings = { mode: d.savings.mode === 'fixed' ? 'fixed' : 'percent', value: num(d.savings.value) };
-  if (Array.isArray(d.goals)) s.goals = d.goals.map(g => ({ id: str(g.id) || uid(), name: str(g.name), target: num(g.target), monthly: num(g.monthly), saved: num(g.saved) }));
-  if (Array.isArray(d.fixed)) s.fixed = d.fixed.map(f => ({ id: str(f.id) || uid(), name: str(f.name), amount: num(f.amount), keyword: str(f.keyword, 40) }));
-  if (Array.isArray(d.categories) && d.categories.length) s.categories = d.categories.map((c, i) => ({
+  if (d.savings) s.savings = { mode: d.savings.mode === 'fixed' ? 'fixed' : 'percent', value: d.savings.mode === 'fixed' ? pos(d.savings.value) : Math.min(100, pos(d.savings.value)) };
+  if (Array.isArray(d.goals)) s.goals = d.goals.filter(isObj).map(g => ({ id: str(g.id) || uid(), name: str(g.name), target: pos(g.target), monthly: pos(g.monthly), saved: pos(g.saved) }));
+  if (Array.isArray(d.fixed)) s.fixed = d.fixed.filter(isObj).map(f => ({ id: str(f.id) || uid(), name: str(f.name), amount: pos(f.amount), keyword: str(f.keyword, 40), ...(/^\d{4}-\d{2}$/.test(f.until || '') ? { until: f.until } : {}) }));
+  if (Array.isArray(d.categories) && d.categories.length) s.categories = d.categories.filter(isObj).map((c, i) => ({
     id: str(c.id) || uid(), name: str(c.name, 40), icon: CAT_ICONS.includes(c.icon) ? c.icon : 'tag',
-    budget: num(c.budget), weight: num(c.weight), color: OLD_COLORS.includes(String(c.color).toUpperCase()) ? CAT_COLORS[OLD_COLORS.indexOf(String(c.color).toUpperCase())] : /^#[0-9a-f]{6}$/i.test(c.color) ? c.color : CAT_COLORS[i % CAT_COLORS.length],
+    color: OLD_COLORS.includes(String(c.color).toUpperCase()) ? CAT_COLORS[OLD_COLORS.indexOf(String(c.color).toUpperCase())] : /^#[0-9a-f]{6}$/i.test(c.color) ? c.color : CAT_COLORS[i % CAT_COLORS.length],
   }));
   if (!s.categories.some(c => c.id === REFUND)) {
     // added in 2.7 for existing users: sits just before "שונות"
     const at = s.categories.findIndex(c => c.id === 'other');
-    s.categories.splice(at < 0 ? s.categories.length : at, 0, { id: REFUND, name: 'כסף שחזר', icon: 'arrow-u-up-left', budget: 0, weight: 0, color: '#14B8C9' });
+    s.categories.splice(at < 0 ? s.categories.length : at, 0, { id: REFUND, name: 'כסף שחזר', icon: 'arrow-u-up-left', color: '#14B8C9' });
   }
-  for (const c of s.categories) if (c.id === REFUND) { c.budget = 0; c.weight = 0; c.color = '#14B8C9'; }
-  if (!s.categories.some(c => c.id === 'other')) s.categories.push({ id: 'other', name: 'שונות', icon: 'dots-circle', budget: 0, weight: 0, color: '#7E8AA3' });
+  for (const c of s.categories) if (c.id === REFUND) c.color = '#14B8C9';
+  if (!s.categories.some(c => c.id === 'other')) s.categories.push({ id: 'other', name: 'שונות', icon: 'dots-circle', color: '#7E8AA3' });
   if (d.rules && typeof d.rules === 'object') for (const [k, v] of Object.entries(d.rules)) s.rules[str(k, 80)] = str(v, 40);
   return s;
 }
@@ -67,40 +65,59 @@ export const state = {
   ui: { curKey: budgetKeyOf(isoOf(new Date()), 1) },
 };
 
-export async function loadState() {
-  const d = await vault.load();
+/** Applies saved data. Rows that cannot be read (a broken date) are kept aside in `rejected`, never silently deleted. */
+function apply(d) {
   state.settings = normalizeSettings(d && d.settings);
-  state.tx = Array.isArray(d && d.tx) ? d.tx.map(normalizeTx).filter(Boolean) : [];
+  const raw = Array.isArray(d && d.tx) ? d.tx : [];
+  state.tx = []; const bad = [];
+  for (const t of raw) { const n = normalizeTx(t); if (n) state.tx.push(n); else if (t && typeof t === 'object') bad.push(t); }
+  state.rejected = [...(Array.isArray(d && d.rejected) ? d.rejected : []), ...bad].slice(-500);
   state.ui.curKey = budgetKeyOf(isoOf(new Date()), state.settings.startDay);
 }
-export function replaceAll(d) {
-  state.settings = normalizeSettings(d && d.settings);
-  state.tx = Array.isArray(d && d.tx) ? d.tx.map(normalizeTx).filter(Boolean) : [];
-  state.ui.curKey = budgetKeyOf(isoOf(new Date()), state.settings.startDay);
-  return persist(true);
+export async function loadState() { apply(await vault.load()); }
+/** Does a decrypted backup really hold Stashwise data? (An empty or odd file must never replace what is on the phone.) */
+export const isAppData = d => !!d && typeof d === 'object' && Array.isArray(d.tx) && !!d.settings && typeof d.settings === 'object';
+/** Replaces everything with a backup. Resolves true when it is saved; on failure the previous data is put back in memory. */
+export async function replaceAll(d) {
+  if (!isAppData(d)) throw { code: 'format' };
+  const prev = { settings: state.settings, tx: state.tx, rejected: state.rejected };
+  apply(d);
+  persist(true);
+  if (await flushNow()) return true;
+  Object.assign(state, prev);
+  throw { code: 'save' };
 }
 
 // Saves run one after another (never overlapping), always with the newest data; flushNow waits for all of them.
+// A failed save is never hidden: `saveFailed` stays true (and the app shows a bar) until a save works again.
 let timer = null, pendingSave = false, chain = Promise.resolve();
+export let saveFailed = false;
+function setFailed(v) { if (saveFailed !== v) { saveFailed = v; changed('save'); } }
 function runSave() {
   pendingSave = false;
-  const snapshot = JSON.parse(JSON.stringify({ v: 1, settings: state.settings, tx: state.tx }));
-  chain = chain.then(() => vault.save(snapshot)).catch(() => {
-    pendingSave = true; // try again on the next change or flush
-    toast('השמירה לא הצליחה. נסה שוב, ואם זה חוזר - גבה את הנתונים.');
+  let snapshot;
+  try { snapshot = JSON.stringify({ v: 1, settings: state.settings, tx: state.tx, rejected: state.rejected || [] }); }
+  catch (e) { console.error('save', e); pendingSave = true; setFailed(true); return chain; }
+  chain = chain.then(() => vault.save(snapshot)).then(() => setFailed(false), e => {
+    console.error('save', e);
+    pendingSave = true; // tried again on the next change, flush or "נסה שוב"
+    setFailed(true);
   });
   return chain;
 }
 export function persist(now) {
+  dataChanged();
   pendingSave = true;
   clearTimeout(timer);
   if (now) return runSave();
   timer = setTimeout(runSave, 120);
 }
+/** Waits for every save. Returns true only if everything in memory is now stored on the device. */
 export async function flushNow() {
   clearTimeout(timer);
-  if (pendingSave && vault.isUnlocked()) runSave();
-  await chain;
+  await chain; // a save already running may fail and ask for another try - so check only after it ends
+  if (pendingSave && vault.isUnlocked()) await runSave();
+  return !pendingSave && !saveFailed;
 }
 
 export const catById = id => state.settings.categories.find(c => c.id === id) || state.settings.categories.find(c => c.id === 'other');
@@ -110,21 +127,25 @@ export function addCategory(name, icon = 'tag') {
   const S = state.settings, same = S.categories.find(c => c.name.trim() === name);
   if (same) return same.id === REFUND ? null : same.id;
   const at = S.categories.findIndex(c => c.id === REFUND || c.id === 'other');
-  const c = { id: uid(), name, icon: CAT_ICONS.includes(icon) ? icon : 'tag', budget: 0, weight: 0, color: CAT_COLORS[S.categories.length % CAT_COLORS.length] };
+  const c = { id: uid(), name, icon: CAT_ICONS.includes(icon) ? icon : 'tag', color: CAT_COLORS[S.categories.length % CAT_COLORS.length] };
   S.categories.splice(at < 0 ? S.categories.length : at, 0, c);
   persist();
   return c.id;
 }
+/** Adds or updates transactions. Returns how many were really stored (a row with a broken date is not). */
 export function upsertTx(list) {
+  let n0 = 0;
   for (const t of list) {
     const n = normalizeTx(t); if (!n) continue;
     const i = state.tx.findIndex(x => x.id === n.id);
     if (i >= 0) state.tx[i] = n; else state.tx.push(n);
+    n0++;
   }
   persist();
+  return n0;
 }
 export function removeTx(id) { state.tx = state.tx.filter(t => t.id !== id); persist(); }
 
 // Simple change notifications for re-rendering.
 export const bus = new EventTarget();
-export const changed = (what = 'data') => bus.dispatchEvent(new CustomEvent('change', { detail: what }));
+export const changed = (what = 'data') => (dataChanged(), bus).dispatchEvent(new CustomEvent('change', { detail: what }));

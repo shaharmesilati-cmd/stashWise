@@ -2,17 +2,12 @@
 // Below it: ONE next step, the savings goal with your streak, top categories, last purchases.
 // Everything else (charts, comparisons) lives behind "ניתוח החודש".
 import { state, catById, upsertTx, persist, changed, addCategory } from '../store.js';
-import { monthSummary, shiftKey, normMerchant, dailyBank, isoOf } from '../calc.js';
+import { monthSummary, shiftKey, normMerchant, dailyBank, isoOf, periodOf, budgetKeyOf } from '../calc.js';
 import { $, $$, esc, ic, money, fmt0, MONTHS, openSheet, toast, shortDate } from '../util.js';
 import { txRow, catIcon } from './parts.js';
 import { monthInsights, needsCategory, isGenericMerchant, catBreakdown } from '../insights.js';
 import { sameBusiness } from '../categorize.js';
 
-function greeting() {
-  const h = new Date().getHours();
-  const g = h < 5 ? 'לילה טוב' : h < 12 ? 'בוקר טוב' : h < 17 ? 'צהריים טובים' : h < 21 ? 'ערב טוב' : 'לילה טוב';
-  return state.settings.name ? `${g}, ${esc(state.settings.name)}` : g;
-}
 const R = 52, CIRC = 2 * Math.PI * R;
 
 export function render(el) {
@@ -35,7 +30,7 @@ export function render(el) {
 
   if (!C.isCurrent && !C.inPeriod.length) {
     parts.push(`<section class="card empty-month">${ic('calendar', 'big')}<h2>אין נתונים ל${past ? 'חודש הזה' : 'חודש שעוד לא התחיל'}</h2>
-      <p>${past ? 'אפשר להוסיף הוצאות של החודש הזה מקובץ, מצילום או ידנית.' : 'כשהחודש יתחיל, תראה כאן כמה מותר להוציא בכל יום.'}</p>
+      <p>${past ? 'אפשר להוסיף הוצאות של החודש הזה מקובץ, מצילום או ידנית.' : 'כשהחודש יתחיל, כאן יופיע כמה אפשר להוציא בכל יום.'}</p>
       ${past ? `<a class="btn small primary" href="#add">${ic('plus')}הוספת הוצאות</a>` : ''}</section>`);
     el.innerHTML = parts.join(''); return;
   }
@@ -43,40 +38,47 @@ export function render(el) {
   const B = dailyBank(S, state.tx, key);
   if (B) {
     // today: one big number. Underneath: where it comes from (daily + saved)
-    const over = B.balance < 0, left = B.morning > 0 ? Math.max(0, B.balance) / B.morning : 0;
-    const savedNow = savedLeft(B), savedAll = savedNow + vaultMonth(S, C);
+    const base = B.morning - (B.lockUsedToday || 0); // money moved to savings is not "used up" money
+    const over = B.balance < 0, left = base > 0 ? Math.min(1, Math.max(0, B.balance) / base) : 0;
+    const savedNow = savedLeft(B), inVault = vaultTotal(S), monthVault = vaultMonth(S, C);
+    // a big overspend is not shown as a big scary minus: the big number becomes tomorrow's money
+    const calmOver = over && B.tomorrow != null && -B.balance > B.daily;
+    const bigV = calmOver ? Math.max(0, B.tomorrow) : Math.abs(B.balance), bigL = calmOver ? 'מחר אפשר להוציא' : over ? 'עברת היום ב-' : 'אפשר להוציא היום';
     parts.push(`<section class="hero2 ${over ? 'watch' : 'good'}">
-      <button type="button" id="why" class="ring-wrap" aria-label="איך המספר מחושב">
-        ${ringSvg(left)}
-        <span class="ring-in"><span class="h-lbl">${over ? 'עברת היום ב-' : 'אפשר להוציא היום'}</span><b class="h-big${money(Math.abs(B.balance)).length > 8 ? ' long' : ''}" data-count="${Math.round(Math.abs(B.balance))}">${money(Math.abs(B.balance))}</b>
+      <button type="button" id="why" class="ring-wrap" aria-label="${bigL} ${fmt0(bigV)} שקלים. לחיצה מראה את החישוב">
+        ${ringSvg(calmOver ? 0 : left)}
+        <span class="ring-in"><span class="h-lbl">${bigL}</span><b class="h-big${money(bigV).length > 8 ? ' long' : ''}" data-count="${Math.round(bigV)}">${money(bigV)}</b>
           <span class="h-why">${ic('question')}</span></span>
       </button>
-      <div class="h-parts">${over ? `<span class="hp">${ic('sun')}מחר ${money(B.tomorrow ?? 0)}</span>`
-        : `<span class="hp">${money(B.daily)} היום</span>${savedNow >= 1 ? `<span class="hp-plus">+</span><span class="hp gold">${money(savedNow)} שחסכת</span>` : ''}`}</div>
+      <div class="h-parts">${calmOver ? `<span class="hp warn-soft">עברת היום ב-${money(-B.balance)}</span>`
+        : over ? `<span class="hp">${ic('sun')}מחר ${money(B.tomorrow ?? 0)}</span>`
+        : `<span class="hp">${money(B.daily)} היום</span>${B.saved >= 1 ? `<span class="hp-plus">+</span><span class="hp gold">${money(B.saved)} שחסכת</span>` : ''}${B.spentToday > 0 ? `<span class="hp-plus">−</span><span class="hp">${money(B.spentToday)} יצאו</span>` : ''}${(B.lockUsedToday || 0) >= 1 ? `<span class="hp-plus">−</span><span class="hp">${money(B.lockUsedToday)} לחיסכון</span>` : ''}`}</div>
     </section>`);
+    if (state.tx.length) parts.push(nextStep(S, C, key, B)); // a brand-new user already has the two steps above
     // the month and the savings, side by side
-    const monthPct = C.available > 0 ? Math.max(0, Math.min(1, C.remaining / C.available)) : 0, timePct = C.daysLeft / C.total;
+    const pool = C.available - C.locked - C.untracked; // the month's spending money (without what went to savings)
+    const monthPct = pool > 0 ? Math.max(0, Math.min(1, C.remaining / pool)) : 0, timePct = C.daysLeft / C.total;
     parts.push(`<section class="duo">
       <a class="mtile month-tile" href="#expenses" aria-label="נשאר עד סוף החודש ${fmt0(C.remaining)} שקלים, ${C.daysLeft} ימים">
         <span class="t-lbl">נשאר עד סוף החודש</span><b class="t-big num">${money(C.remaining)}</b>
         <span class="t-bar" title="כסף מול זמן"><i style="width:${(monthPct * 100).toFixed(1)}%"></i><em style="inset-inline-start:${((1 - timePct) * 100).toFixed(1)}%"></em></span>
-        <span class="t-sub">${C.daysLeft === 1 ? 'יום אחרון' : `${C.daysLeft} ימים`}${C.incomeSource === 'estimate' ? ' · משכורת משוערת' : ''}</span></a>
-      <button type="button" class="mtile save-tile" id="piggy" aria-label="חסכת ${fmt0(savedAll)} שקלים">
-        <span class="coins" id="piggy-anim" aria-hidden="true" data-fill="${coinFill(savedAll, B.base).toFixed(3)}"></span>
-        <span class="t-lbl">חסכת החודש</span><b class="t-big num" id="saved-n" data-count="${Math.round(savedAll)}">${money(savedAll)}</b>
-        <span class="t-sub">&nbsp;</span></button>
+        <span class="t-sub">${C.daysLeft === 1 ? 'יום אחרון' : `${C.daysLeft} ימים`}${C.incomeSource === 'estimate' ? ' · משכורת משוערת' : C.untracked > 0 ? ' · חודש ראשון' : ''}</span></a>
+      <button type="button" class="mtile save-tile${inVault ? '' : ' empty'}" id="piggy" aria-label="בחיסכון ${fmt0(inVault)} שקלים">
+        <span class="coins" id="piggy-anim" aria-hidden="true" data-fill="${coinFill(inVault, B.base * 2).toFixed(3)}"></span>
+        <span class="t-lbl">בחיסכון</span><b class="t-big num" id="saved-n" data-count="${Math.round(inVault)}">${money(inVault)}</b>
+        <span class="t-sub ${monthVault ? 'good' : savedNow >= 10 ? 'gold' : ''}">${monthVault ? `+${money(monthVault)} החודש` : savedNow >= 10 ? `להעביר ${money(Math.floor(savedNow))}` : inVault ? '&nbsp;' : 'עוד ריק'}</span></button>
     </section>`);
   } else {
     // past or future month, or the month is already over budget: the month is the story
     const left = C.available > 0 ? (C.remaining < 0 ? Math.min(1, -C.remaining / C.available) : C.remaining / C.available) : 0;
-    const label = C.remaining < 0 ? 'חרגת החודש ב-' : past ? 'נשאר בסוף החודש' : future ? 'יהיה לך להוציא החודש' : 'נשאר עד סוף החודש';
+    const label = C.remaining < 0 ? 'חרגת החודש ב-' : past ? 'נשאר בסוף החודש' : future ? 'אפשר להוציא החודש' : 'נשאר עד סוף החודש';
     parts.push(`<section class="hero2 ${C.status}"><div class="ring-wrap">${ringSvg(left)}
       <span class="ring-in"><span class="h-lbl">${label}</span><b class="h-big${money(Math.abs(C.remaining)).length > 8 ? ' long' : ''}" data-count="${Math.round(Math.abs(C.remaining))}">${money(Math.abs(C.remaining))}</b></span></div>
-      <p class="h-sub">${C.remaining < 0 ? 'כל שקל שלא יוצא מקטין את החריגה' : `${C.total} ימים · תקציב ${money(C.available)}`}</p></section>`);
+      <p class="h-sub">${C.remaining < 0 ? '' : `${C.total} ימים · תקציב ${money(C.available)}`}</p></section>`);
   }
 
-  // one next step
-  parts.push(nextStep(S, C, key));
+  // one next step (with today's money it already sits under the big number)
+  if (!B) parts.push(nextStep(S, C, key, null));
 
   // savings goal
   const g = S.goals.find(x => x.target > x.saved) || S.goals[0];
@@ -100,7 +102,7 @@ export function render(el) {
 
   // last purchases
   const recent = C.inPeriod.slice().sort((a, b) => b.date.localeCompare(a.date) || b.added - a.added).slice(0, 3);
-  if (recent.length) parts.push(`<section class="card"><div class="card-h"><h2>אחרונות</h2><a class="link" href="#expenses">כל התנועות</a></div><div class="tx-list">${recent.map(txRow).join('')}</div></section>`);
+  if (recent.length) parts.push(`<section class="card"><div class="card-h"><h2>אחרונות</h2><a class="link" href="#expenses">כל התנועות</a></div><div class="tx-list">${recent.map(t => txRow(t)).join('')}</div></section>`);
 
   parts.push(`<button class="analysis-btn" id="analysis" type="button">${ic('sparkle')}<span><b>ניתוח החודש</b></span>${ic('caret-left')}</button>`);
 
@@ -110,6 +112,7 @@ export function render(el) {
   wireBank(el, B, C);
   enter(el);
   countUp(el);
+  if (state.ui.justLocked) { state.ui.justLocked = 0; requestAnimationFrame(() => flyCoins($('.h-big', el) || $('#why', el), $('#piggy', el))); }
 }
 
 const WD = ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ש'];
@@ -142,14 +145,18 @@ function loadLottie() {
 }
 const loadCoins = () => coinData || (coinData = fetch('assets/anim/coins.json').then(r => r.json()));
 /** Shows the coin stack at `fill` (0..1). With `from`, the coins stack up from that height to `fill`. */
+let homeAnim = null; // the home screen's coin stack; released before a new one is drawn
 async function coins(box, fill, from = null) {
   if (!box) return null;
   try {
     const [L, data] = await Promise.all([loadLottie(), loadCoins()]);
     if (!box.isConnected) return null;
     box.innerHTML = '';
+    if (box.id === 'piggy-anim' && homeAnim) { try { homeAnim.destroy(); } catch { } homeAnim = null; }
+    if (!(fill > 0) && from == null) { box.classList.add('static'); box.innerHTML = ic('coins'); return null; }
     const a = L.loadAnimation({ container: box, renderer: 'svg', loop: false, autoplay: false, animationData: JSON.parse(JSON.stringify(data)), rendererSettings: { preserveAspectRatio: 'xMidYMax meet' } });
     box._anim = a; box._fill = fill;
+    if (box.id === 'piggy-anim') homeAnim = a;
     const to = Math.round(fill * COIN_END);
     a.addEventListener('DOMLoaded', () => {
       if (from != null && !calm() && to > from * COIN_END + 2) { a.setSpeed(1.5); a.playSegments([Math.round(from * COIN_END), to], true); }
@@ -162,9 +169,10 @@ async function coins(box, fill, from = null) {
 const replayCoins = box => { const a = box && box._anim; if (a && !calm() && box._fill > 0) { a.setSpeed(1.8); a.playSegments([0, Math.round(box._fill * COIN_END)], true); buzz(10); } };
 
 /** Did the saved amount grow since the person last looked? */
+let seenSaved = null;
 function savedGrew(B, S, C) {
-  const now = Math.round(savedLeft(B) + vaultMonth(S, C)), k = `${C.key}`; let prev = null;
-  try { prev = JSON.parse(localStorage.getItem('stashwise-saved-seen') || 'null'); localStorage.setItem('stashwise-saved-seen', JSON.stringify({ k, v: now })); } catch { }
+  const now = Math.round(vaultTotal(S)), k = 'all'; let prev = null;
+  prev = seenSaved; seenSaved = { k, v: now }; // in memory only: an amount of money is never stored unencrypted
   return { grew: !!prev && prev.k === k && now > prev.v, from: prev && prev.k === k ? prev.v : 0 };
 }
 
@@ -173,7 +181,7 @@ function wireBank(el, B, C) {
   const tile = $('#piggy', el); if (!tile || !B) return;
   const S = state.settings, box = $('#piggy-anim', tile), g = savedGrew(B, S, C);
   if (g.grew) $('#saved-n', tile).dataset.from = g.from;
-  coins(box, +box.dataset.fill, g.grew ? coinFill(g.from, B.base) : null);
+  coins(box, +box.dataset.fill, g.grew ? coinFill(g.from, B.base * 2) : null);
   tile.onclick = () => { replayCoins(box); setTimeout(() => openVault(B, C), calm() ? 0 : 450); };
 }
 
@@ -188,12 +196,13 @@ function openWhy(B, C) {
       ${row('היומי שלך', money(B.daily))}${B.saved >= 1 ? row('חסכת מימים קודמים', '+' + money(B.saved), 'plus') : ''}
       ${B.spentToday ? row('הוצאת היום', '-' + money(B.spentToday, 'auto'), 'minus') : ''}${B.lockedToday ? row('העברת לחיסכון', '-' + money(B.lockedToday), 'minus') : ''}
       ${row(B.balance >= 0 ? 'אפשר להוציא היום' : 'עברת היום ב-', money(Math.abs(B.balance)), 'total')}</div>
-    <p class="why-note good">${ic('coins')}מה שלא תוציא היום נכנס לחיסכון, ומחר יתווסף ליומי.</p>
+    <p class="why-note good">${ic('coins')}מה שלא יוצא היום עובר למחר.</p>
     <p class="why-note soft">${ic('hand-coins')}לפי ${C.incomeSource === 'actual' ? 'המשכורת שנכנסה' : C.incomeSource === 'estimate' ? 'משכורת משוערת' : 'המשכורת הרגילה'}: ${money(C.income)}</p>
+    ${C.untracked > 0 ? `<p class="why-note soft">${ic('calendar')}החודש הראשון נספר מהיום שבו התחלת לרשום.</p>` : ''}
     ${B.daily < B.base - 0.5 ? `<p class="why-note">${ic('info')}הוצאת יותר ממה שחסכת, אז היומי ירד מ-${money(B.base)} ל-${money(B.daily)} עד סוף החודש.</p>` : ''}
-    <div class="bk-days" role="list">${days.map((d, i) => {
+    <div class="bk-days">${days.map((d, i) => {
       const today = i === days.length - 1, cls = !d.spent ? 'zero' : d.left >= 0 ? 'under' : 'over';
-      return `<button type="button" class="bk-day ${cls}${today ? ' is-today' : ''}" role="listitem" data-day="${d.iso}" aria-label="יום ${wdOf(d.iso)} ${shortDate(d.iso)}">
+      return `<button type="button" class="bk-day ${cls}${today ? ' is-today' : ''}" data-day="${d.iso}" aria-label="יום ${wdOf(d.iso)} ${shortDate(d.iso)}: יצאו ${fmt0(d.spent)} מתוך ${fmt0(d.allow)} שקלים">
         <span class="bk-col"><i style="--h:${Math.max(6, Math.min(100, d.spent / top * 100)).toFixed(0)}%;--i:${i}"></i><em style="bottom:${Math.min(100, d.allow / top * 100).toFixed(0)}%"></em></span>
         <small>${today ? 'היום' : wdOf(d.iso) + "'"}</small></button>`; }).join('')}</div>
     <p class="bk-info" id="bk-info" aria-live="polite">עמודה = כמה יצא · קו = כמה היה אפשר</p>
@@ -225,23 +234,28 @@ function openVault(B, C) {
   const month = (C ? vaultMonth(S, C) : 0) + savedNow;
   // what the month can still end with: if every day from now is like the average day so far, and if no more is spent
   const pace = C && C.elapsed > 0 ? Math.max(0, C.projectedEnd) : 0, best = B ? Math.max(0, B.remaining) : 0;
-  openSheet('החיסכון שלי', `<div class="vault-big"><span class="coins big" id="vs-coins" aria-hidden="true"></span><div><small class="muted">חסכת החודש</small><b class="num">${money(month)}</b></div></div>
-    ${B && B.tomorrow != null ? `<div class="more-save">
+  openSheet('החיסכון שלי', `<div class="vault-big"><span class="coins big" id="vs-coins" aria-hidden="true"></span><div><small class="muted">בחיסכון</small><b class="num">${money(total)}</b></div></div>
+    ${B && B.tomorrow != null && C && C.elapsed - C.skipDays >= 5 ? `<div class="more-save">
       <div class="ms-row"><span>${ic('trend-up')}בקצב שלך, בסוף החודש</span><b class="num">${money(pace + (C ? vaultMonth(S, C) : 0))}</b></div>
-      <div class="ms-row best"><span>${ic('sparkle')}אפשר להגיע עד</span><b class="num">${money(best + (C ? vaultMonth(S, C) : 0))}</b></div>
-      <div class="ms-row soft"><span>כל יום בלי הוצאות</span><b class="num">+${money(B.daily)}</b></div></div>` : ''}
-    ${can >= 10 ? `<button class="btn primary wide" id="vs-lock" type="button">${ic('lock-key')}להעביר ${money(can)} לחיסכון</button>
-      <p class="hint">הכסף יוצא מהיומי, כדי שלא תוציא אותו. כדאי להעביר אותו גם בבנק.</p>` : ''}
-    ${(S.locks || []).length ? `<div class="vl-list">${S.locks.slice(-4).reverse().map(l => `<div class="vl-row"><span>${shortDate(l.date)}</span><b class="num">₪${fmt0(l.amount)}</b><button class="btn small ghost" type="button" data-unlock="${esc(l.id)}">החזרה ליומי</button></div>`).join('')}</div>` : ''}`, (sh, close) => {
-    coins($('#vs-coins', sh), coinFill(month, B ? B.base : 1), 0);
+      <div class="ms-row"><span>${ic('sparkle')}בלי הוצאות נוספות</span><b class="num">${money(best + (C ? vaultMonth(S, C) : 0))}</b></div>
+      <div class="ms-row soft"><span>ליום בלי הוצאות</span><b class="num">+${money(B.daily)}</b></div></div>` : ''}
+    ${can >= 10 ? `<button class="btn gold wide" id="vs-lock" type="button">${ic('lock-key')}להעביר ${money(can)} לחיסכון</button>
+      <p class="hint">הכסף יוצא מהיומי. כדאי להעביר אותו גם בבנק.</p>` : ''}
+    ${(S.locks || []).length ? `<div class="vl-list">${S.locks.slice(-4).reverse().map(l => `<div class="vl-row"><span>${shortDate(l.date)}</span><b class="num">₪${fmt0(l.amount)}</b><button class="btn small ghost" type="button" data-unlock="${esc(l.id)}">${budgetKeyOf(l.date, S.startDay || 1) === state.ui.curKey ? 'החזרה ליומי' : 'ביטול'}</button></div>`).join('')}</div>` : ''}`, (sh, close) => {
+    coins($('#vs-coins', sh), coinFill(total, B ? B.base * 2 : 1), 0);
     const lk = $('#vs-lock', sh);
     if (lk) lk.onclick = () => {
       const id = 'l' + Date.now().toString(36);
-      S.locks.push({ id, date: isoOf(new Date()), amount: can }); persist();
-      buzz([15, 30, 15]); lk.disabled = true; celebrate(lk);
-      setTimeout(() => { close(); changed('settings'); toast(`₪${fmt0(can)} עברו לחיסכון`, { label: 'ביטול', fn: () => { S.locks = S.locks.filter(l => l.id !== id); persist(); changed('settings'); } }); }, calm() ? 0 : 500);
+      lk.disabled = true; celebrate(lk);
+      setTimeout(() => { close(); moveToSavings(can); }, calm() ? 0 : 260);
     };
-    sh.querySelectorAll('[data-unlock]').forEach(b => b.onclick = () => { S.locks = S.locks.filter(l => l.id !== b.dataset.unlock); persist(); close(); changed('settings'); toast('הוחזר ליומי'); });
+    sh.querySelectorAll('[data-unlock]').forEach(b => b.onclick = () => {
+      const l = S.locks.find(x => x.id === b.dataset.unlock); if (!l) return;
+      const k = budgetKeyOf(l.date, S.startDay || 1), mine = k === state.ui.curKey;
+      S.locks = S.locks.filter(x => x.id !== l.id);
+      if (!mine && S.closed === k) S.closed = ''; // the month-end card of that month can show again
+      persist(); close(); changed('settings'); toast(mine ? 'הוחזר ליומי' : 'בוטל');
+    });
   });
 }
 
@@ -258,7 +272,7 @@ function deltaChip(r) {
   return `<span class="dl ${r.delta > 0 ? 'up' : 'down'}">${ic(r.delta > 0 ? 'arrow-up' : 'arrow-down')}${money(Math.abs(r.delta))}</span>`;
 }
 function spendRow(r, max, cur, full = false) {
-  return `<button type="button" class="sp-row" data-catd="${esc(r.c.id)}" aria-label="${esc(r.c.name)}: ${fmt0(r.sp)} שקלים">${catIcon(r.c)}
+  return `<button type="button" class="sp-row" data-catd="${esc(r.c.id)}">${catIcon(r.c)}
     <span class="sp-mid"><span class="sp-top"><b class="sp-n">${esc(r.c.name)}</b><b class="sp-v num">${money(r.sp)}</b></span>
       <span class="sp-line"><i style="width:${max > 0 ? Math.max(2, r.sp / max * 100).toFixed(1) : 0}%;background:${r.c.color}"></i></span>
       <span class="sp-meta"><span>${Math.round(r.share * 100)}%${full && r.count ? ` · ${r.count === 1 ? "קנייה אחת" : r.count + " קניות"}` : ""}${full && r.avg ? ` · ממוצע ${money(r.avg)}` : ''}</span>${deltaChip(r)}</span></span></button>`;
@@ -269,7 +283,7 @@ function openAllCats() {
     ${spendBar(CB)}
     <div class="sp-list">${CB.rows.map(r => spendRow(r, max, CB.isCurrent, true)).join('')}</div>
     ${CB.fixed ? `<div class="sp-fixed"><span>${ic('calendar')}הוצאות קבועות</span><b class="num">${money(CB.fixed)}</b></div>` : ''}
-    <p class="hint">${CB.isCurrent ? 'החצים: מול אותה נקודה בחודש שעבר.' : 'החצים: מול החודש שלפניו.'} לחיצה על קטגוריה מראה את הקניות ואת חצי השנה האחרונה.</p>`, (sh, close) => {
+    <p class="hint">${CB.isCurrent ? 'החצים: מול אותה נקודה בחודש שעבר.' : 'החצים: מול החודש שלפניו.'}</p>`, (sh, close) => {
     $$('[data-catd]', sh).forEach(b => b.onclick = () => { close(); setTimeout(() => openCategory(b.dataset.catd), 220); });
   });
 }
@@ -287,7 +301,7 @@ function wireWelcome(el) {
   });
 }
 
-function nextStep(S, C, key) {
+function nextStep(S, C, key, B) {
   const pend = needsCategory(S, state.tx, key);
   if (pend.length) {
     const t = pend[0];
@@ -296,10 +310,10 @@ function nextStep(S, C, key) {
     const quick = S.categories.filter(c => c.id !== 'other').sort((a, b) => (usage[b.id] || 0) - (usage[a.id] || 0)).slice(0, 5);
     return `<section class="card next ask" data-ib="${esc(t.id)}">
       <div class="nx-h"><span class="nx-ic">${ic('sparkle')}</span><b>לאן זה שייך?</b><span class="nx-count">${pend.length > 1 ? `1 מתוך ${pend.length}` : ''}</span></div>
-      <div class="ib-top"><b>${esc(t.merchant)}</b><b>${money(t.amount, 'auto')}</b></div>
+      <div class="ib-top"><b><bdi>${esc(t.merchant)}</bdi></b><b>${money(t.amount, 'auto')}</b></div>
       <div class="ib-meta">${shortDate(t.date)}${t.time ? ' · ' + esc(t.time) : ''}${t.place ? ' · ' + esc(t.place) : ''} · <a href="https://www.google.com/search?q=${encodeURIComponent(t.merchant)}" target="_blank" rel="noopener noreferrer">מה זה?</a></div>
       <div class="chips">${quick.map(c => `<button type="button" class="qchip" data-cat="${esc(c.id)}" style="--c:${c.color}">${ic(c.icon)}${esc(c.name)}</button>`).join('')}
-        <button type="button" class="qchip more" data-more="1">${ic('dots')}כל הקטגוריות</button><button type="button" class="qchip keep" data-keep="1">דלג</button></div></section>`;
+        <button type="button" class="qchip more" data-more="1">${ic('dots')}כל הקטגוריות</button><button type="button" class="qchip keep" data-keep="1">אחר כך</button></div></section>`;
   }
   if (C.isCurrent && C.gapDays >= 3)
     return `<a class="card next addx" href="#add"><div class="nx-h"><span class="nx-ic">${ic('plus')}</span><b>הוספת ההוצאות</b>${ic('caret-left', 'go')}</div></a>`;
@@ -307,6 +321,16 @@ function nextStep(S, C, key) {
     const top = catBreakdown(S, state.tx, key).rows.find(r => r.sp > 0);
     if (top) return `<button type="button" class="card next overc" data-catd="${esc(top.c.id)}"><div class="nx-h">${catIcon(top.c)}<b>${esc(top.c.name)}</b><b class="num">${money(top.sp)}</b>${ic('caret-left', 'go')}</div></button>`;
   }
+  // the first days of a month: how the last one ended, and one tap to put what was left aside
+  const P = C.isCurrent && C.elapsed <= 3 && S.closed !== shiftKey(key, -1) ? monthSummary(S, state.tx, shiftKey(key, -1)) : null;
+  const justMoved = Date.now() - (state.ui.movedAt || 0) < 4000;
+  if (P && P.inPeriod.length && P.remaining >= 10 && !justMoved)
+    return `<section class="card next monthend"><div class="nx-h"><span class="nx-ic">${ic('coins')}</span><b>${monthLabel(shiftKey(key, -1)).split(' ')[0]} נגמר עם ${money(P.remaining)}</b></div>
+      <div class="btn-row"><button class="btn small gold" type="button" data-close-month="${Math.floor(P.remaining)}">${ic('lock-key')}להעביר לחיסכון</button><button class="btn small ghost" type="button" data-close-month="0">לא עכשיו</button></div></section>`;
+  // evening: what is left of today can go to savings in one tap
+  if (B && C.isCurrent && new Date().getHours() >= 20 && B.balance >= 10 && !justMoved)
+    return `<section class="card next evening"><div class="nx-h"><span class="nx-ic">${ic('piggy')}</span><b>נשארו היום ${money(B.balance)}</b></div>
+      <button class="btn small gold" type="button" data-close-day="${Math.round(B.balance)}">${ic('lock-key')}להעביר לחיסכון</button></section>`;
   const hasSlip = C.incomeSource === 'actual'; // the salary of this month already came in (slip or bank)
   const newUser = !state.tx.some(t => t.date && t.date < isoOf(C.start)); // first month: no reminders yet
   if (C.isCurrent && !hasSlip && !newUser && new Date().getDate() >= 5)
@@ -317,9 +341,9 @@ function nextStep(S, C, key) {
     return `<section class="card next backup"><div class="nx-h"><span class="nx-ic">${ic('shield')}</span><b>${S.lastBackup ? `עברו ${Math.floor(days)} ימים מהגיבוי האחרון` : 'עוד לא גיבית'}</b></div>
       <a class="btn small" href="#more">${ic('download')}לגבות עכשיו</a></section>`;
   const I = monthInsights(S, state.tx, key);
-  const good = I.list.find(x => x.tone === 'good' || x.tone === 'tip');
+  const good = B && B.balance < 0 ? null : I.list.find(x => x.tone === 'good' || x.tone === 'tip'); // never upbeat on a bad day
   if (good) return `<section class="card next goodc"><div class="nx-h"><span class="nx-ic">${ic(good.icon)}</span><b>${good.tone === 'tip' ? 'רעיון לחיסכון' : 'יפה מאוד'}</b></div><p>${esc(good.text)}</p></section>`;
-  return `<section class="card next goodc"><div class="nx-h"><span class="nx-ic">${ic('check')}</span><b>הכל מסודר</b></div><p>אין כרגע מה לעשות. נתראה בקנייה הבאה.</p></section>`;
+  return `<section class="card next goodc"><div class="nx-h"><span class="nx-ic">${ic('check')}</span><b>הכל מסודר</b></div></section>`;
 }
 
 function classify(id, catId, skipped = false) {
@@ -332,7 +356,7 @@ function classify(id, catId, skipped = false) {
   if (!one && catId !== 'other') { state.settings.rules[n] = catId; persist(); }
   upsertTx(list.map(x => ({ ...x, category: catId, confirmed: true })));
   changed();
-  toast(skipped ? 'נשאר בשונות. אפשר לשנות בכל רגע ברשימת התנועות.' : catId === 'other' ? 'סווג ל"שונות"' : catId === 'refund' ? `סומן ככסף שחזר. ₪${fmt0(t.amount)} לא נספרים יותר כהוצאה.` : `סווג ל"${catById(catId).name}"${list.length > 1 ? ` (${list.length} קניות)` : ''}${generic ? '' : ' · נלמד לפעם הבאה'}`);
+  toast(skipped ? 'נשאר בשונות' : catId === 'other' ? 'סווג ל"שונות"' : catId === 'refund' ? `סומן ככסף שחזר. ₪${fmt0(t.amount)} לא נספרים יותר כהוצאה.` : `סווג ל"${catById(catId).name}"${list.length > 1 ? ` (${list.length} קניות)` : ''}${generic ? '' : ' · נלמד לפעם הבאה'}`);
 }
 
 function wire(el, cats) {
@@ -359,17 +383,76 @@ function wire(el, cats) {
   bindCats(el);
   const all = $('#all-cats', el);
   if (all) all.onclick = () => openAllCats();
+  const cd = $('[data-close-day]', el);
+  if (cd) cd.onclick = () => { if (cd.disabled) return; cd.disabled = true; celebrate(cd); moveToSavings(+cd.dataset.closeDay); };
+  $$('[data-close-month]', el).forEach(b => b.onclick = () => {
+    if (b.disabled) return; $$('[data-close-month]', el).forEach(x => { x.disabled = true; });
+    const S = state.settings, prev = shiftKey(state.ui.curKey, -1), amt = +b.dataset.closeMonth, was = S.closed;
+    S.closed = prev; persist();
+    if (amt > 0) moveToSavings(amt, isoOf(periodOf(prev, S.startDay || 1).end), () => { S.closed = was; });
+    else changed('settings');
+  });
   const go = $('[data-go="payslip"]', el);
   if (go) go.onclick = () => { state.ui.addMode = 'payslip'; };
   const dep = $('#dep', el);
   if (dep) dep.onclick = () => {
+    if (dep.disabled) return; dep.disabled = true; // one tap = one deposit
     const g = state.settings.goals.find(x => x.target > x.saved) || state.settings.goals[0];
+    const before = g.saved;
     g.saved = Math.round((g.saved + g.monthly) * 100) / 100; persist();
-    try { navigator.vibrate && navigator.vibrate(30); } catch { }
-    celebrate(dep); toast(g.saved >= g.target ? `הגעת ליעד "${g.name}"! 🎉` : `כל הכבוד! עוד ₪${fmt0(g.monthly)} בדרך ל"${g.name || 'יעד'}"`);
+    if (!calm()) buzz(30);
+    celebrate(dep);
+    toast(g.target && g.saved >= g.target ? `הגעת ליעד "${g.name || 'היעד'}"` : `₪${fmt0(g.monthly)} נוספו ל"${g.name || 'היעד'}"`,
+      { label: 'ביטול', fn: () => { g.saved = before; persist(); changed('settings'); } });
     setTimeout(changed, 650);
   };
   $('#analysis', el).onclick = openAnalysis;
+}
+
+/** Moves money to savings (a record only - the bank is not touched), then the coins fly into the jar. */
+function moveToSavings(amount, date = isoOf(new Date()), onUndo = null) {
+  const S = state.settings; if (!(amount > 0)) return;
+  const id = 'l' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  S.locks.push({ id, date, amount }); persist();
+  if (!calm()) buzz([12, 40, 18]);
+  state.ui.justLocked = amount;
+  state.ui.movedAt = Date.now(); // right after a move, no other "move" card takes the same spot (a second tap would hit it)
+  changed('settings');
+  toast(`₪${fmt0(amount)} בחיסכון`, { label: 'ביטול', fn: () => { S.locks = S.locks.filter(l => l.id !== id); onUndo && onUndo(); persist(); changed('settings'); } });
+}
+/** Gold coins fly from the big number into the savings jar, which answers with a small bounce and a few sparks. */
+function flyCoins(from, to) {
+  if (!from || !to || calm() || !document.body.animate) return;
+  const a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
+  const layer = document.createElement('div'); layer.className = 'fly-layer'; layer.setAttribute('aria-hidden', 'true');
+  document.body.append(layer);
+  const n = 7, dur = 640, gap = 45, r = () => Math.random() - 0.5;
+  for (let i = 0; i < n; i++) {
+    const c = document.createElement('span'); c.className = 'fly-coin'; c.textContent = '₪'; layer.append(c);
+    const x0 = a.left + a.width / 2 + r() * 50, y0 = a.top + a.height / 2 + r() * 20;
+    const x1 = b.left + b.width / 2 + r() * 24, y1 = b.top + b.height * 0.42;
+    const mx = (x0 + x1) / 2 + r() * 90, my = Math.min(y0, y1) - 50 - Math.random() * 50;
+    c.animate([
+      { transform: `translate(${x0}px,${y0}px) scale(.5)`, opacity: 0 },
+      { transform: `translate(${x0}px,${y0 - 14}px) scale(1.05)`, opacity: 1, offset: 0.14 },
+      { transform: `translate(${mx}px,${my}px) scale(1) rotate(160deg)`, offset: 0.55 },
+      { transform: `translate(${x1}px,${y1}px) scale(.75) rotate(340deg)`, opacity: 1, offset: 0.9 },
+      { transform: `translate(${x1}px,${y1 + 6}px) scale(.4) rotate(360deg)`, opacity: 0 },
+    ], { duration: dur, delay: i * gap, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'both' });
+  }
+  const land = dur + (n - 1) * gap - 120;
+  setTimeout(() => {
+    to.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.06)' }, { transform: 'scale(.98)' }, { transform: 'scale(1)' }], { duration: 380, easing: 'cubic-bezier(.34,1.56,.64,1)' });
+    const cx = b.left + b.width / 2, cy = b.top + b.height * 0.4, colors = ['#F6B829', '#FFD866', '#22B573', '#FF8A4C'];
+    for (let i = 0; i < 12; i++) {
+      const p = document.createElement('i'); p.className = 'spark'; p.style.background = colors[i % colors.length]; layer.append(p);
+      const ang = (i / 12) * Math.PI * 2 + r(), dist = 34 + Math.random() * 26;
+      p.animate([{ transform: `translate(${cx}px,${cy}px) scale(1)`, opacity: 1 },
+        { transform: `translate(${cx + Math.cos(ang) * dist}px,${cy + Math.sin(ang) * dist}px) scale(.3) rotate(200deg)`, opacity: 0 }],
+        { duration: 520, easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'forwards' });
+    }
+  }, land);
+  setTimeout(() => layer.remove(), land + 700);
 }
 
 /* motion helpers (all respect reduced motion) */
@@ -413,7 +496,7 @@ function openCategory(id) {
   openSheet(c.name, `<div class="cat-head">${catIcon(c)}<div><b class="num">${money(sp)}</b><span class="muted"> · ${list.length === 1 ? "קנייה אחת" : list.length + " קניות"}</span></div></div>
     ${past.length ? `<div class="cat-months">${hist.map((h, i) => `<div class="cm ${h.k === key ? 'cur' : ''}"><span class="cm-v num">${h.v ? fmt0(h.v) : ''}</span><span class="cm-bar"><i style="height:${Math.max(h.v ? 4 : 0, h.v / top * 100).toFixed(0)}%;background:${c.color};--i:${i}"></i></span><span class="cm-l">${MONTHS[+h.k.slice(5) - 1].slice(0, 3)}</span></div>`).join('')}</div>
       <p class="hint">בממוצע ${money(avg)} בחודש</p>` : ''}
-    <div class="tx-list">${list.map(txRow).join('') || '<p class="muted">אין קניות בקטגוריה הזו החודש.</p>'}</div>`, (sh, close) => {
+    <div class="tx-list">${list.map(t => txRow(t)).join('') || '<p class="muted">אין קניות בקטגוריה הזו החודש.</p>'}</div>`, (sh, close) => {
     sh.addEventListener('click', e => { if (e.target.closest('[data-tx]')) close(); }, true);
   });
 }
@@ -423,11 +506,11 @@ function openAnalysis() {
   const S = state.settings, key = state.ui.curKey, C = monthSummary(S, state.tx, key), I = monthInsights(S, state.tx, key);
   const parts = [];
   const base = Math.max(C.income, C.fixedTotal + C.savings + Math.max(0, C.spent), 1);
-  const segs = [['קבועות', C.fixedTotal, 'var(--lilac)'], ['חיסכון', C.savings, 'var(--yellow)'], ['הוצאות', Math.max(0, C.spent), C.remaining < 0 ? 'var(--bad)' : 'var(--orange)'], ['נשאר', Math.max(0, C.remaining), 'var(--green)']];
+  const segs = [['קבועות', C.fixedTotal, 'var(--lilac)'], ['חיסכון', C.savings, 'var(--yellow)'], ['הוצאות', Math.max(0, C.spent), C.remaining < 0 ? '#E2702F' : 'var(--orange)'], ['נשאר', Math.max(0, C.remaining), 'var(--green)']];
   parts.push(`<h3>חלוקת ההכנסה · ${money(C.income)}</h3><div class="split">${segs.map(s => s[1] > 0 ? `<i style="width:${(s[1] / base * 100).toFixed(2)}%;background:${s[2]}"></i>` : '').join('')}</div>
     <div class="legend">${segs.map(s => `<span><i class="dot" style="background:${s[2]}"></i>${s[0]} ${money(s[1])}</span>`).join('')}</div>`);
   if (I.stats) parts.push(`<div class="tiles"><div class="tile t-orange"><span>${ic('receipt')}הקנייה הגדולה</span><b>${money(I.stats.biggest.amount)}</b><small>${esc(I.stats.biggest.merchant)}</small></div>
-    <div class="tile t-blue"><span>${ic('coins')}מובילה</span><b>${money(I.stats.topCat.amount)}</b><small>${esc(I.stats.topCat.name)}</small></div>
+    <div class="tile t-blue"><span>${ic('coins')}הקטגוריה הגדולה</span><b>${money(I.stats.topCat.amount)}</b><small>${esc(I.stats.topCat.name)}</small></div>
     <div class="tile t-green"><span>${ic('calendar')}ליום</span><b>${money(I.stats.perDay)}</b><small>${I.stats.count} קניות</small></div></div>`);
   if (C.refunded > 0) parts.push(`<div class="ins good">${ic('arrow-u-up-left')}<p>חזרו לך החודש ${money(C.refunded, 'auto')} (${C.refundCount === 1 ? 'קנייה אחת' : C.refundCount + ' קניות'}). הן מופיעות ברשימה אבל לא נספרות כהוצאה.</p></div>`);
   if (I.list.length) parts.push(`<h3>שמנו לב</h3><div class="insights">${I.list.map(x => `<div class="ins ${x.tone}">${ic(x.icon)}<p>${esc(x.text)}</p></div>`).join('')}</div>`);

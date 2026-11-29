@@ -41,6 +41,13 @@ function findEmployer(lines) {
   return l.replace(/(שם\s*)?(המעסיק|מעסיק|מעביד)\s*:?/g, ' ').replace(/[^֐-׿a-z0-9"״'&.\- ]/gi, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
 }
 
+/** A slip for month M is paid on the 1st of month M+1 (and funds that month). */
+export function paidOn(monthKey) {
+  const [y, m] = String(monthKey).split('-').map(Number);
+  const d = new Date(y, m, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
+}
+
 export function parsePayslip(text, today = new Date()) {
   const { text: safe, removed } = redactSensitive(text);
   const lines = safe.split(/\n+/).map(l => l.replace(/[‎‏‪-‮⁦-⁩]/g, '').replace(/\s+/g, ' ').trim()).filter(Boolean);

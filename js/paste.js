@@ -9,8 +9,8 @@ const SKIP = /סה"?כ|יתרה|מסגרת|לחיוב ב|החיוב הבא|חי�
 const DATE_G = /(?<![\d₪.,])(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?(?![\d,])/g;
 const TIME = /(?<![\d.,])([01]?\d|2[0-3]):([0-5]\d)(?![\d.,])/;
 // "₪1,200.00" or "1,200.00 ₪" - but not "26 ₪1,200" (a date's year followed by a shekel price)
-const SHEKEL = /-?₪\s?-?\d[\d,]*(?:\.\d{1,2})?|(?<![\d\/.,])-?\d[\d,]*(?:\.\d{1,2})?\s?(?:₪|ש"ח|ש״ח)(?!\s?-?\d)/;
-const PLAIN = /-?\d{1,3}(?:,\d{3})+(?:\.\d{2})?(?!\d)|-?\d+\.\d{2}(?!\d)/;
+const SHEKEL = /-?₪\s?-?\d[\d,]*(?:\.\d{1,2})?-?|(?<![\d\/.,])-?\d[\d,]*(?:\.\d{1,2})?\s?(?:₪|ש"ח|ש״ח)(?!\s?-?\d)/;
+const PLAIN = /-?\d{1,3}(?:,\d{3})+(?:\.\d{2})?-?(?!\d)|-?\d+\.\d{2}-?(?!\d)/; // a minus may sit after the number in RTL text
 const INST = /תשלום\s*(\d+)\s*(?:מתוך|מ)\s*(\d+)/;
 // A real name has at least 2 Hebrew letters or one Latin word of 3+ letters (status-bar noise like "al" or "o is" does not)
 const hasWords = s => (s.match(/[\u0590-\u05FF]/g) || []).length >= 2 || /[a-z]{3,}/i.test(s);
@@ -26,6 +26,11 @@ const CITY_RE = new RegExp(`(?:^|\\s|-)(${CITIES.map(c => c.replace(/[.*+?^${}()
 // "נובמבר 2026" or a lone "2026" at the top is a year, not a card
 const MONTH_WORD = /ינואר|פברואר|מרץ|אפריל|מאי|יוני|יולי|אוגוסט|ספטמבר|אוקטובר|נובמבר|דצמבר|חודש|שנת/;
 const isYearLine = (line, n) => n >= 1990 && n <= 2099 && (MONTH_WORD.test(line) || /^\s*\d{4}\s*$/.test(line));
+const CITY_ALL = new RegExp(CITY_RE.source, 'gi');
+// a refund, as a whole word only ("בית החזרה" is a shop)
+const CREDIT = /(?:^|[\s(])(?:זיכוי|החזר)(?=$|[\s),.:])/;
+/** The shop name without the city ("ארומה תל אביב" -> "ארומה"), so two shops in one city do not look alike. */
+export const stripPlace = merchant => String(merchant || '').replace(CITY_ALL, ' ').replace(/\s+/g, ' ').trim();
 export function placeOf(merchant) { const m = String(merchant || '').match(CITY_RE); return m ? m[1] : ''; }
 
 function dateFrom(m, today) {
@@ -93,6 +98,12 @@ export function parseStatement(text, today = new Date()) {
     let date = null;
     let dateTxt = null, dateHasYear = false;
     for (const dm of rest.matchAll(DATE_G)) { const d = dateFrom(dm, today); if (d) { date = d; dateTxt = dm[0]; dateHasYear = !!dm[3]; rest = rest.replace(dm[0], ' '); break; } }
+    // "05.11.26 14.30": on a line with a date and nothing else, hh.mm is the time, not a price
+    let tm2 = null;
+    if (!tm && !a && date) {
+      const m = rest.match(/(?<![\d.,])([01]?\d|2[0-3])\.([0-5]\d)(?![\d.,])/);
+      if (m && !hasWords(cleanName(rest.replace(m[0], ' ')))) { tm2 = m; rest = rest.replace(m[0], ' '); }
+    }
     if (!a) { a = (rest.match(PLAIN) || [])[0] || null; if (a) rest = rest.replace(a, ' '); }
     // "קפה 15.10" - a name with one d.mm number and no year is a price, not a date
     if (!a && date && !dateHasYear && /^\d{1,3}\.\d{2}$/.test(dateTxt) && hasWords(cleanName(rest))) { a = dateTxt; date = null; }
@@ -105,14 +116,15 @@ export function parseStatement(text, today = new Date()) {
     if (tm && !seenContent && !a && !date && !isName) continue;
     if (a || isName) tokens.push({ t: 'line' });
     if (date) tokens.push({ t: 'date', v: date });
-    if (tm) tokens.push({ t: 'time', v: `${tm[1].padStart(2, '0')}:${tm[2]}` });
+    const tt = tm || tm2;
+    if (tt) tokens.push({ t: 'time', v: `${tt[1].padStart(2, '0')}:${tt[2]}`, alt: tm2 ? toAmount(tm2[0]) : undefined });
     if (inst) tokens.push({ t: 'inst', v: `${inst[1]}/${inst[2]}` });
-    if (isName) { tokens.push({ t: 'name', v: name }); seenContent = true; }
+    if (isName) { tokens.push({ t: 'name', v: name }); seenContent = true; if (CREDIT.test(line)) tokens.push({ t: 'credit', v: true }); }
     if (a) {
       const n = toAmount(a);
       if (n !== null && Math.abs(n) >= 0.5 && Math.abs(n) < 200000) {
         seenAmount = true;
-        tokens.push({ t: 'amount', v: Math.abs(n) * (/-/.test(a) || /זיכוי|החזר/.test(line) ? -1 : 1), fx: /\$|€|£|USD|EUR|GBP|דולר|יורו/.test(line), inc, solo: !isName, raw: a, shekel: /₪|ש"ח|ש״ח/.test(a) });
+        tokens.push({ t: 'amount', v: Math.abs(n) * (/-/.test(a) || CREDIT.test(line) ? -1 : 1), fx: /\$|€|£|USD|EUR|GBP|דולר|יורו/.test(line), inc, solo: !isName, raw: a, shekel: /₪|ש"ח|ש״ח/.test(a) });
         seenContent = true;
       }
     }
@@ -124,12 +136,22 @@ export function parseStatement(text, today = new Date()) {
   if (paired >= 3 && soloN && paired >= soloN * 3) for (let i = tokens.length - 1; i >= 0; i--) if (tokens[i].t === 'amount' && tokens[i].solo && !tokens[i].shekel) tokens.splice(i, 1);
   // group tokens into rows: a row closes when a slot that is already filled appears again
   const rows = []; let cur = {}, lastDate = null, card = null, firstCard = null;
-  const close = () => { if (cur.amount !== undefined && cur.name) rows.push({ ...cur, card: cur.card || card }); cur = {}; };
-  for (const k of tokens) {
+  const close = () => {
+    // "05.11.26 12.50" with no other price for the row: 12.50 was the price after all, not a time
+    if (cur.amount === undefined && cur.alt !== undefined) { cur.amount = cur.alt; delete cur.time; }
+    if (cur.amount !== undefined && cur.name) rows.push({ ...cur, card: cur.card || card }); cur = {};
+  };
+  for (let i = 0; i < tokens.length; i++) {
+    const k = tokens[i];
     if (k.t === 'cardctx') { if (cur.name && cur.amount !== undefined) close(); card = k.v; firstCard = firstCard || k.v; continue; }
-    if (k.t === 'line') { if (cur.name && cur.amount !== undefined) close(); continue; }
+    // a line that holds only the shekel charge of a foreign purchase belongs to that purchase
+    const fxCharge = cur.fx && !cur.shekel && tokens[i + 1] && tokens[i + 1].t === 'amount' && tokens[i + 1].shekel;
+    if (k.t === 'line') { if (cur.name && cur.amount !== undefined && !fxCharge) close(); continue; }
+    // a purchase abroad shows the foreign price, then the shekel charge: the shekels are what left the account
+    if (k.t === 'amount' && cur.amount !== undefined && cur.fx && k.shekel && !cur.shekel) { cur.amount = Math.sign(cur.amount || 1) * Math.abs(k.v); cur.raw = k.raw; cur.shekel = true; continue; }
     if (cur[k.t] !== undefined) close();
-    if (k.t === 'amount') { cur.amount = k.v; cur.fx = k.fx; cur.inc = k.inc; cur.raw = k.raw; } else cur[k.t] = k.v;
+    if (k.t === 'time' && k.alt !== undefined) cur.alt = k.alt;
+    if (k.t === 'amount') { cur.shekel = k.shekel; cur.amount = k.v; cur.fx = k.fx; cur.inc = k.inc; cur.raw = k.raw; } else cur[k.t] = k.v;
   }
   close();
   return {
@@ -137,7 +159,7 @@ export function parseStatement(text, today = new Date()) {
     rows: rows.map(r => {
       if (r.date) lastDate = r.date;
       return { card: r.card || firstCard || null, date: r.date || lastDate || isoOf(today), time: r.time || null, merchant: r.name, place: placeOf(r.name), amount: r.amount,
-        installment: r.inst || null, foreign: !!r.fx, kind: r.inc ? 'income' : undefined, amount: r.inc ? Math.abs(r.amount) : r.amount, dateGuessed: !r.date,
+        installment: r.inst || null, foreign: !!r.fx, kind: r.inc ? 'income' : undefined, amount: r.inc ? Math.abs(r.amount) : r.credit ? -Math.abs(r.amount) : r.amount, dateGuessed: !r.date,
         suspect: looksLikeDate(r.raw, today) };
     }),
   };

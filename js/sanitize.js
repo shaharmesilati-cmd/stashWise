@@ -20,7 +20,7 @@ const RULES = [
   [/[*•●xX]{2,}[ \-]?\d{4}(?!\d)/g, 'card', last4],
   [/[*•●xX]{2,}[ \-]?\d{1,3}(?!\d)/g, 'card'],
   // "card ending in 1234", "כרטיס 1234", "אשראי 1234" -> keep last 4
-  [/(כרטיס|אשראי|ויזה|visa|mastercard|מאסטרקארד|מסטרקארד|אמקס|amex|אמריקן אקספרס|american express|דיינרס|diners|ישראכרט|isracard|לאומי קארד|(?:^|\s)כאל|(?:^|\s)מקס|המסתיים ב|מסתיים ב|ending in|card)[^\n\d⟦⟧]{0,24}\d{4}(?!\d)/gi, 'card', last4],
+  [/(כרטיס|אשראי|ויזה|visa|mastercard|מאסטרקארד|מסטרקארד|אמקס|amex|אמריקן אקספרס|american express|דיינרס|diners|ישראכרט|isracard|לאומי קארד|(?:^|\s)כאל|(?:^|\s)מקס|המסתיים ב|מסתיים ב|ending in|card)[^\n\d⟦⟧]{0,24}\d{4}(?![\d]|[.,]\d)/gi, 'card', last4],
   // expiry date next to its label
   [/(תוקף|תוקפו|(?<![a-z])valid(?![a-z])|(?<![a-z])exp(?![a-z])\.?|expiry|expires)[^\n\d]{0,8}\d{1,2}\s?[\/.\-]\s?\d{2,4}/gi, 'expiry'],
   // security code
@@ -36,7 +36,15 @@ const RULES = [
 const DROP_LINE = /בעל[ת]? הכרטיס|שם בעל|מסגרת\s+של|מתוך\s+מסגרת|יתרה\s*(?:פנויה|זמינה|לניצול)|מסגרת(?:\s+(?:אשראי|פנויה|כרטיס)|[\s:]*[₪\d])|ניצול(?:\s+מסגרת|[\s:]*[₪\d])|יתרה לניצול|יתרת (זכות|חובה|חשבון)|קוד סודי|סיסמה|(?<![a-z])password(?![a-z])|(?<![a-z])pin(?![a-z])/i;
 
 /** Returns the cleaned text and how many sensitive items were removed. */
+// Before any rule: odd spaces become a normal space and Arabic-Indic digits become 0-9, and a full card number is caught
+// whatever separates its four groups (double spaces, dots, slashes) - OCR and PDFs produce all of these.
+const ODD_SPACE = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
+const AR_DIGIT = /[\u0660-\u0669\u06F0-\u06F9]/g;
+const CARD_ANY = /(?<![\d.,])\d{4}(?:\s{0,2}[\s.\/_\-]\s{0,2}\d{4}){3}(?![\d])|(?<![\d.,])\d{4}\s{0,2}[\s.\/_\-]\s{0,2}\d{6}\s{0,2}[\s.\/_\-]\s{0,2}\d{5}(?![\d])/g;
+export const normalizeText = s => String(s || '').replace(ODD_SPACE, ' ').replace(AR_DIGIT, c => String((c.charCodeAt(0) & 0xF) % 10))
+  .replace(CARD_ANY, m => last4(m));
 export function redactSensitive(text) {
+  text = normalizeText(text);
   let removed = 0;
   const lines = String(text || '').split(/\r?\n/).filter(l => {
     if (DROP_LINE.test(l)) { if (/\d/.test(l)) removed++; return false; }
@@ -44,6 +52,7 @@ export function redactSensitive(text) {
   });
   let out = lines.join('\n');
   const cards = new Set();
+  for (const m of text.matchAll(/⟦C(\d{4})⟧/g)) { cards.add(m[1]); removed++; } // full numbers caught before the rules
   for (const [re, kind, keep] of RULES) out = out.replace(re, m => {
     const r = keep ? keep(m) : ' ';
     if (r === m) return m; // e.g. a date that only looked like an account number
@@ -57,7 +66,7 @@ export function redactSensitive(text) {
 /** For single fields (merchant name, note): drops long digit runs that could be card or account numbers. */
 export function cleanField(s, max = 80) {
   // a single field (a shop name) is never dropped as a whole - only number-like parts are removed
-  let out = String(s || '');
+  let out = normalizeText(s);
   for (const [re, , keep] of RULES) out = out.replace(re, m => (keep ? keep(m) : ' '));
   out = out.replace(/\d{5,}/g, ' '); // a name never needs a 5+ digit number
   return out.replace(/⟦C\d{4}⟧/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);

@@ -76,7 +76,7 @@ export function toISODate(v) {
     const d = new Date(Math.round((v - 25569) * 86400000)); return isoOf(new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
   }
   const s = String(v ?? '').trim();
-  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  let m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
   if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
   m = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})/);
   if (m) { let y = +m[3]; if (y < 100) y += 2000; const d = new Date(y, +m[2] - 1, +m[1]); if (d.getMonth() === +m[2] - 1) return isoOf(d); }

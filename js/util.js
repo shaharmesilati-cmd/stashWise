@@ -20,33 +20,49 @@ export const monthName = key => { const [y, m] = key.split('-').map(Number); ret
 export const shortDate = iso => { const [, m, d] = iso.split('-'); return `${+d}.${+m}`; };
 
 let toastTimer;
+/** A short message at the top. Long enough to read (longer text = longer), paused while touched; "ביטול" waits 9s. */
 export function toast(msg, action) {
   const t = $('#toast');
-  t.textContent = msg; t.hidden = false; delete t.dataset.keep;
+  t.textContent = msg; t.hidden = false; delete t.dataset.keep; t.dataset.at = String(Date.now());
   if (action) {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'toast-act'; b.textContent = action.label;
     b.onclick = () => { t.hidden = true; action.fn(); }; t.append(' ', b); t.dataset.keep = '1';
   }
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; delete t.dataset.keep; }, action ? 7000 : 3200);
+  const ms = action ? 9000 : Math.min(8000, 3500 + String(msg).length * 45);
+  const hide = () => { t.hidden = true; delete t.dataset.keep; };
+  clearTimeout(toastTimer); toastTimer = setTimeout(hide, ms);
+  t.onpointerenter = t.onfocusin = () => clearTimeout(toastTimer);
+  t.onpointerleave = t.onfocusout = () => { clearTimeout(toastTimer); toastTimer = setTimeout(hide, 2500); };
 }
+// a <label role="button"> that opens a file picker works with Enter / Space too
+if (typeof document !== 'undefined') document.addEventListener('keydown', e => {
+  const l = e.target && e.target.closest && e.target.closest('label[role="button"]');
+  if (l && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); l.click(); }
+});
+/** Tells a screen reader something without showing it. */
+export function announce(msg) { const r = $('#sr-live'); if (!r) return; r.textContent = ''; setTimeout(() => { r.textContent = msg; }, 50); }
 
 /** Two-tap confirm for destructive buttons (no browser dialogs). */
-export function armConfirm(btn, fn, label = 'לחץ שוב לאישור') {
+export function armConfirm(btn, fn, label = 'לחיצה נוספת לאישור') {
   btn.addEventListener('click', e => {
     e.preventDefault(); e.stopPropagation();
     if (btn.classList.contains('armed')) { btn.classList.remove('armed'); fn(); return; }
     btn.classList.add('armed');
-    const old = btn.innerHTML;
+    const old = btn.innerHTML, oldLabel = btn.getAttribute('aria-label');
     if (btn.classList.contains('btn')) btn.innerHTML = ic('warning') + esc(label);
-    setTimeout(() => { if (btn.isConnected) { btn.classList.remove('armed'); btn.innerHTML = old; } }, 3500);
+    else { btn.setAttribute('aria-label', label); btn.title = label; }
+    announce(label);
+    setTimeout(() => { if (btn.isConnected) { btn.classList.remove('armed'); btn.innerHTML = old; if (oldLabel) btn.setAttribute('aria-label', oldLabel); btn.removeAttribute('title'); } }, 5000);
   });
 }
 
 /** Bottom sheet. Returns close(). */
-let sheetPop = null;
+let sheetPop = null, sheetKey = null;
 export function openSheet(title, bodyHtml, onMount) {
   const root = $('#sheet-root');
   const prevFocus = document.activeElement;
+  if (sheetKey) { document.removeEventListener('keydown', sheetKey); sheetKey = null; } // a sheet replaced by another
+  const app = $('#app'); if (app) app.inert = true; // the screen behind a sheet cannot be reached
   root.innerHTML = `<div class="sheet-bg"><div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
     <div class="sheet-h"><h2>${esc(title)}</h2><button class="icon-btn" data-close aria-label="סגירה">${ic('x')}</button></div>
     ${bodyHtml}</div></div>`;
@@ -57,13 +73,17 @@ export function openSheet(title, bodyHtml, onMount) {
   const close = fromBack => {
     if (closed) return; closed = true;
     removeEventListener('popstate', onPop); if (sheetPop === onPop) sheetPop = null;
-    root.innerHTML = ''; document.removeEventListener('keydown', onKey); prevFocus && prevFocus.focus && prevFocus.focus();
+    root.innerHTML = ''; document.removeEventListener('keydown', onKey); if (sheetKey === onKey) sheetKey = null;
+    if (app) app.inert = false;
+    // focus goes back to what opened the sheet; if that was re-drawn, to the screen's heading area
+    if (prevFocus && prevFocus.isConnected && prevFocus.focus) prevFocus.focus();
+    else { const v = document.querySelector('.view:not([hidden])'); if (v) { v.tabIndex = -1; v.focus({ preventScroll: true }); } }
     if (fromBack !== true) { const href = location.href; setTimeout(() => { if (!sheetPop && location.href === href && history.state && history.state.sheet) history.back(); }, 0); }
   };
   const onPop = () => close(true);
   addEventListener('popstate', onPop); sheetPop = onPop;
   const onKey = e => { if (e.key === 'Escape') close(); };
-  document.addEventListener('keydown', onKey);
+  document.addEventListener('keydown', onKey); sheetKey = onKey;
   root.querySelector('.sheet-bg').addEventListener('click', e => { if (e.target.classList.contains('sheet-bg')) close(); });
   root.querySelector('[data-close]').onclick = close;
   onMount && onMount(root.querySelector('.sheet'), close);

@@ -10,17 +10,17 @@ export function txRow(t, inDay = false) {
   const c = catById(t.category);
   const f = t.fixedId && state.settings.fixed.find(x => x.id === t.fixedId);
   const kind = t.kind === 'income' ? `<span class="chip good">${ic('arrow-down')}הכנסה</span>`
-    : t.kind === 'card-payment' ? `<span class="chip">${ic('card')}לא נספר</span>`
+    : t.kind === 'card-payment' ? `<span class="chip">${ic('card')}חיוב אשראי</span>`
     : t.category === 'refund' ? `<span class="chip back">${ic('arrow-u-up-left')}חזר · לא נספר</span>` : '';
   const isIncome = t.kind === 'income';
   return `<button class="tx" data-tx="${esc(t.id)}" type="button">
     ${isIncome ? `<span class="cat-ic" style="--c:#21A38A">${ic('hand-coins')}</span>` : catIcon(c)}
-    <span class="tx-mid"><span class="tx-m">${esc(t.merchant)}</span>
+    <span class="tx-mid"><span class="tx-m"><bdi>${esc(t.merchant)}</bdi></span>
       <span class="tx-s">${inDay ? (t.time ? `<span>${esc(t.time)}</span>` : '') : `<span>${shortDate(t.date)}${t.time ? ' · ' + esc(t.time) : ''}</span>`}${t.place ? `<span>${esc(t.place)}</span>` : ''}${t.card ? `<span class="chip">${ic('card')}${esc(t.card)}</span>` : ''}${isIncome || t.kind === 'card-payment' || t.category === 'refund' ? '' : `<span>${esc(c.name)}</span>`}
       ${kind}${f ? `<span class="chip lilac">${ic('lock')}קבועה</span>` : ''}
       ${t.installment ? `<span class="chip">תשלום ${esc(t.installment)}</span>` : ''}
       ${t.foreign ? `<span class="chip peach">מט"ח</span>` : ''}</span></span>
-    <span class="tx-a ${isIncome || t.amount < 0 ? 'pos' : ''} ${t.kind === 'card-payment' ? 'dim' : t.category === 'refund' && !isIncome ? 'back' : ''}">${isIncome ? '+' : ''}${money(t.amount, 'auto')}</span>
+    <span class="tx-a ${isIncome || t.amount < 0 ? 'pos' : ''} ${t.kind === 'card-payment' ? 'dim' : t.category === 'refund' && !isIncome ? 'back' : ''}">${isIncome ? money(t.amount, 'auto').replace('<span class="num">', '<span class="num">+') : money(t.amount, 'auto')}</span>
   </button>`;
 }
 
@@ -44,8 +44,8 @@ export function wireNewCat(select) {
     inp.focus();
   });
 }
-export const fixedOptions = sel => `<option value="">לא, הוצאה רגילה</option>` + state.settings.fixed.map(f => `<option value="${esc(f.id)}" ${f.id === sel ? 'selected' : ''}>כן: ${esc(f.name || 'ללא שם')}</option>`).join('');
-export const kindOptions = sel => [['expense', 'הוצאה'], ['income', 'הכנסה'], ['card-payment', 'תשלום חשבון אשראי (לא נספר)']]
+export const fixedOptions = sel => `<option value="">לא, הוצאה רגילה</option>` + state.settings.fixed.filter(f => !f.until || f.id === sel).map(f => `<option value="${esc(f.id)}" ${f.id === sel ? 'selected' : ''}>כן: ${esc(f.name || 'ללא שם')}</option>`).join('');
+export const kindOptions = sel => [['expense', 'הוצאה'], ['income', 'הכנסה'], ['card-payment', 'חיוב אשראי (לא נספר)']]
   .map(([v, l]) => `<option value="${v}" ${v === sel ? 'selected' : ''}>${l}</option>`).join('');
 
 export const MAX_AMOUNT = 1000000;
@@ -55,7 +55,7 @@ export function openTxSheet(t) {
   const isNew = !t;
   t = t ? { ...t } : { id: uid(), date: isoOf(new Date()), merchant: '', amount: '', category: 'other', kind: 'expense', source: 'manual', added: Date.now() };
   openSheet(isNew ? 'הוספת תנועה' : 'עריכת תנועה', `
-    <div class="money-in sm"><span>₪</span><input id="sh-a" type="number" inputmode="decimal" step="0.01" min="0" max="${MAX_AMOUNT}" value="${esc(t.amount)}" aria-label="סכום ב-₪" placeholder="0"></div>
+    <div class="money-in sm"><span>₪</span><input id="sh-a" type="number" inputmode="decimal" step="0.01"${Number(t.amount) < 0 ? '' : ' min="0"'} max="${MAX_AMOUNT}" value="${esc(t.amount)}" aria-label="סכום ב-₪" placeholder="0"></div>
     <div class="field"><label for="sh-m">שם (בית עסק או תיאור)</label><input id="sh-m" type="text" value="${esc(t.merchant)}" placeholder="למשל: שופרסל דיל" maxlength="80"></div>
     <div class="row2"><div class="field" id="sh-cw"><label for="sh-c">קטגוריה</label><select id="sh-c">${catOptions(catById(t.category).id)}</select></div>
       <div class="field"><label for="sh-d">תאריך</label><input id="sh-d" type="date" min="${dateMin()}" max="${dateMax()}" value="${esc(t.date)}"></div></div>
@@ -66,8 +66,8 @@ export function openTxSheet(t) {
       <div class="field"><label for="sh-k">סוג</label><select id="sh-k">${kindOptions(t.kind)}</select></div></div>
     ${state.settings.fixed.length ? `<div class="field" id="sh-fw"><label for="sh-f">זו הוצאה קבועה שכבר בתקציב?</label><select id="sh-f">${fixedOptions(t.fixedId)}</select></div>` : ''}
     </details>
-    ${isNew ? '' : `<a class="map-link" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent((t.merchant + ' ' + (t.place || '')).trim())}" target="_blank" rel="noopener noreferrer">${ic('search')}איפה זה? חיפוש בגוגל מפות <small>(נשלח רק שם העסק)</small></a>
-      <a class="map-link" href="https://www.google.com/search?q=${encodeURIComponent(t.merchant)}" target="_blank" rel="noopener noreferrer">${ic('question')}מה זה בכלל? חיפוש בגוגל <small>(נשלח רק שם העסק)</small></a>`}
+    ${isNew ? '' : `<a class="map-link" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent((t.merchant + ' ' + (t.place || '')).trim())}" target="_blank" rel="noopener noreferrer">${ic('search')}במפה <small>(נשלח לגוגל רק שם העסק)</small></a>
+      <a class="map-link" href="https://www.google.com/search?q=${encodeURIComponent(t.merchant)}" target="_blank" rel="noopener noreferrer">${ic('question')}מה זה? <small>(נשלח לגוגל רק שם העסק)</small></a>`}
     ${isNew ? `<button class="btn primary wide" id="sh-ok" type="button">${ic('check')}שמירה</button>` : `<div class="row2"><button class="btn danger" id="sh-del" type="button">${ic('trash')}מחיקה</button>
       <button class="btn primary" id="sh-ok" type="button">${ic('check')}שמירה</button></div>`}`, (sh, close) => {
     const sync = () => { const k = $('#sh-k', sh).value; $('#sh-cw', sh).hidden = k !== 'expense'; const fw = $('#sh-fw', sh); if (fw) fw.hidden = k !== 'expense'; };
@@ -77,19 +77,23 @@ export function openTxSheet(t) {
       const S = state.settings, r = classify($('#sh-m', sh).value, { rules: S.rules, ids: new Set(S.categories.map(c => c.id)), cats: S.categories, history: historyOf(state.tx) });
       if (r.conf >= AUTO) $('#sh-c', sh).value = r.cat;
     });
-    if (!isNew) armConfirm($('#sh-del', sh), () => { removeTx(t.id); close(); changed(); toast('נמחק'); }, 'לחץ שוב למחיקה');
+    if (!isNew) armConfirm($('#sh-del', sh), () => { const was = state.tx.find(x => x.id === t.id); removeTx(t.id); close(); changed(); toast('נמחק', was ? { label: 'ביטול', fn: () => { upsertTx([was]); changed(); } } : undefined); }, 'עוד לחיצה למחיקה');
     $('#sh-ok', sh).onclick = () => {
       const merchant = $('#sh-m', sh).value.trim(), amount = num($('#sh-a', sh).value), date = $('#sh-d', sh).value;
       const bad = sel => { const f = $(sel, sh); f.classList.remove('shake'); void f.offsetWidth; f.classList.add('bad', 'shake'); f.focus(); f.addEventListener('input', () => f.classList.remove('bad'), { once: true }); };
-      if (!(amount > 0) || amount > MAX_AMOUNT) { bad('#sh-a'); if (amount < 0) toast('סכום לא יכול להיות שלילי. החזר כספי? בחר סוג "הכנסה".'); return; }
+      // a credit that came in negative (an imported refund) stays negative; everything else must be above 0
+      const wasNeg = !isNew && Number(t.amount) < 0;
+      if (!(wasNeg ? amount < 0 : amount > 0) || Math.abs(amount) > MAX_AMOUNT) { bad('#sh-a'); if (amount < 0) toast('לזיכוי יש קטגוריה: "כסף שחזר"'); return; }
       if (!merchant) { bad('#sh-m'); return; }
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < dateMin() || date > dateMax()) { bad('#sh-d'); return; }
+      // the date limits guard against typos in new entries; an old row keeps its date
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || ((isNew || date !== t.date) && (date < dateMin() || date > dateMax()))) { bad('#sh-d'); return; }
       const kind = $('#sh-k', sh).value, cat = $('#sh-c', sh).value;
-      if (kind === 'expense' && cat !== 'refund' && (isNew || cat !== t.category)) { state.settings.rules[normMerchant(merchant)] = cat; persist(); }
       const time = $('#sh-t', sh).value, place = cleanField($('#sh-p', sh).value, 40);
       const c4 = $('#sh-c4', sh).value.replace(/\D/g, '');
-      if (c4 && c4.length !== 4) { toast('בכרטיס רושמים בדיוק 4 ספרות'); return; }
-      upsertTx([{ ...t, dateGuessed: date === t.date && t.dateGuessed ? true : undefined, confirmed: true, card: c4 || null, merchant: cleanField(merchant), amount, date, time: time || null, place, kind, category: cat, fixedId: kind === 'expense' && $('#sh-f', sh) ? ($('#sh-f', sh).value || null) : null }]);
+      if (c4 && c4.length !== 4) { bad('#sh-c4'); return; }
+      // learn the shop only from a real choice: a new entry left on "שונות" is not a choice
+      if (kind === 'expense' && cat !== 'refund' && cat !== 'other' && (isNew || cat !== t.category)) { state.settings.rules[normMerchant(merchant)] = cat; persist(); }
+      upsertTx([{ ...t, dateGuessed: date === t.date && t.dateGuessed ? true : undefined, confirmed: !(isNew && cat === 'other'), card: c4 || null, merchant: cleanField(merchant), amount, date, time: time || null, place, kind, category: cat, fixedId: kind === 'expense' && $('#sh-f', sh) ? ($('#sh-f', sh).value || null) : null }]);
       close(); changed(); toast(isNew ? 'נוסף' : 'נשמר');
     };
   });

@@ -29,23 +29,18 @@ function loadScript(src) {
   });
 }
 
-export async function ocrAvailable() {
-  try { const r = await fetch('vendor/tesseract/tesseract.min.js', { method: 'HEAD', cache: 'no-store' }); return r.ok; } catch { return false; }
-}
 
 async function getWorker(onStatus) {
   if (worker) return worker;
   if (!loading) loading = (async () => {
     await loadScript('vendor/tesseract/tesseract.min.js');
     const base = new URL('vendor/tesseract/', location.href).href;
-    onStatus && onStatus('מכין את קורא הצילומים (רק בפעם הראשונה)…');
+    onStatus && onStatus('מכין את קורא הצילומים…');
     const opts = { workerPath: base + 'worker.min.js', corePath: base + 'core', langPath: base + 'lang', gzip: true, workerBlobURL: false };
     // words + their positions (Hebrew and English names)
-    const w = await window.Tesseract.createWorker(['heb', 'eng'], 1, opts);
-    await w.setParameters({ tessedit_pageseg_mode: '11' });
-    // digits only, for amounts, dates and times
-    const d = await window.Tesseract.createWorker('eng', 1, opts);
-    await d.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789.,:/-' });
+    // ...and digits only, for amounts, dates and times. Both start together.
+    const [w, d] = await Promise.all([window.Tesseract.createWorker(['heb', 'eng'], 1, opts), window.Tesseract.createWorker('eng', 1, opts)]);
+    await Promise.all([w.setParameters({ tessedit_pageseg_mode: '11' }), d.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789.,:/-' })]);
     worker = w; digits = d; return w;
   })().catch(e => { loading = null; throw e; });
   return loading;
@@ -54,7 +49,7 @@ async function getWorker(onStatus) {
 /** Grayscale, scale to a good OCR width, and invert dark-mode screenshots so the text is dark on light. */
 async function prepare(file) {
   const bmp = await createImageBitmap(file);
-  const scale = Math.min(2, Math.max(1, 1300 / bmp.width));
+  const scale = Math.min(2, 1300 / bmp.width); // a 12MP photo is reduced (memory on older phones); small screenshots are enlarged
   const w = Math.round(bmp.width * scale), h = Math.round(bmp.height * scale);
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const g = c.getContext('2d', { willReadFrequently: true });
