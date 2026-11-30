@@ -1,6 +1,6 @@
 // App state in memory while unlocked; persisted encrypted through vault.js.
 import * as vault from './vault.js';
-import { budgetKeyOf, isoOf, REFUND, dataChanged } from './calc.js';
+import { budgetKeyOf, isoOf, REFUND, dataChanged, txKey, periodOf, salaryRows } from './calc.js';
 import { uid, num } from './util.js';
 
 export const CAT_COLORS = ['#22B573', '#FF8A4C', '#3D7BFA', '#F6B829', '#8B6CF6', '#F2559A', '#14B8C9', '#F15B5B', '#5B6CFF', '#E5A00D', '#7E8AA3', '#84C341'];
@@ -143,6 +143,35 @@ export function upsertTx(list) {
   }
   persist();
   return n0;
+}
+/** The salary of one budget month: every salary-size income counted in it (typed, pay slip or bank). */
+export function monthSalary(key) {
+  return Math.round(salaryRows(state.settings, state.tx, key).reduce((a, t) => a + (Number(t.amount) || 0), 0) * 100) / 100;
+}
+/**
+ * Sets the salary of one month (typed by hand). Replaces what was typed before for that month - never adds up.
+ * A salary that came from the bank or a pay slip stays; only the difference is typed on top. 0 clears the typed part.
+ * Returns { fromOther }: how much of the month came from other rows.
+ */
+export function setMonthSalary(key, amount) {
+  const S = state.settings, sd = S.startDay || 1;
+  const inMonth = state.tx.filter(t => t.kind === 'income' && !t.ignored && t.date && txKey(t, S) === key);
+  const typed = new Set(inMonth.filter(t => t.source === 'salary').map(t => t.id));
+  const fromOther = salaryRows(S, state.tx, key).filter(t => !typed.has(t.id)).reduce((a, t) => a + (Number(t.amount) || 0), 0);
+  state.tx = state.tx.filter(t => !typed.has(t.id));
+  const need = Math.round((Math.max(0, Number(amount) || 0) - fromOther) * 100) / 100;
+  if (need > 0) {
+    const n = normalizeTx({ id: uid(), date: isoOf(periodOf(key, sd).start), merchant: 'משכורת', amount: need, kind: 'income', category: 'other', source: 'salary', confirmed: true, added: Date.now() });
+    if (n) state.tx.push(n);
+  }
+  persist();
+  return { fromOther };
+}
+/** A real salary (slip or bank file) arrived for this month: the typed one is removed so the two never add up. */
+export function dropTypedSalary(key) {
+  const S = state.settings, n = state.tx.length;
+  state.tx = state.tx.filter(t => !(t.source === 'salary' && t.kind === 'income' && txKey(t, S) === key));
+  if (state.tx.length !== n) persist();
 }
 export function removeTx(id) { state.tx = state.tx.filter(t => t.id !== id); persist(); }
 

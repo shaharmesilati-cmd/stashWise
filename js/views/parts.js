@@ -51,9 +51,9 @@ export const kindOptions = sel => [['expense', 'הוצאה'], ['income', 'הכנ
 export const MAX_AMOUNT = 1000000;
 const dShift = y => { const d = new Date(); d.setFullYear(d.getFullYear() + y); return isoOf(d); };
 const dateMin = () => dShift(-2), dateMax = () => dShift(1);
-export function openTxSheet(t) {
+export function openTxSheet(t, dateIso = null) {
   const isNew = !t;
-  t = t ? { ...t } : { id: uid(), date: isoOf(new Date()), merchant: '', amount: '', category: 'other', kind: 'expense', source: 'manual', added: Date.now() };
+  t = t ? { ...t } : { id: uid(), date: dateIso || isoOf(new Date()), merchant: '', amount: '', category: 'other', kind: 'expense', source: 'manual', added: Date.now() };
   openSheet(isNew ? 'הוספת תנועה' : 'עריכת תנועה', `
     <div class="money-in sm"><span>₪</span><input id="sh-a" type="number" inputmode="decimal" step="0.01"${Number(t.amount) < 0 ? '' : ' min="0"'} max="${MAX_AMOUNT}" value="${esc(t.amount)}" aria-label="סכום ב-₪" placeholder="0"></div>
     <div class="field"><label for="sh-m">שם (בית עסק או תיאור)</label><input id="sh-m" type="text" value="${esc(t.merchant)}" placeholder="למשל: שופרסל דיל" maxlength="80"></div>

@@ -1,6 +1,6 @@
-import { state, upsertTx, persist, changed } from '../store.js';
-import { normMerchant, budgetKeyOf, txKey, installmentDate } from '../calc.js';
-import { $, $$, esc, ic, money, num, uid, toast, shortDate } from '../util.js';
+import { state, upsertTx, persist, changed, dropTypedSalary } from '../store.js';
+import { normMerchant, budgetKeyOf, txKey, installmentDate, isSalary, periodOf, shiftKey } from '../calc.js';
+import { $, $$, esc, ic, money, num, uid, toast, shortDate, monthName } from '../util.js';
 import { readWorkbook, extractRows, rowsToTx } from '../importers.js';
 import { parseStatement, placeOf } from '../paste.js';
 import { readImage, stopOcr } from '../ocr.js';
@@ -23,14 +23,27 @@ let review0card = null;   // card of the file being imported (from its title), i
 
 const IMG_TYPES = /^image\/(png|jpe?g|webp|gif|heic|heif|bmp)$/i;
 
+/** The month this upload is for. Always the current month when the screen opens; changing it is only for past months. */
+const nowKey = () => budgetKeyOf(isoOf(new Date()), state.settings.startDay || 1);
+let addKey = null;
+export const uploadKey = () => addKey || nowKey();
+/** A row whose date could not be read gets the last day of the chosen month (or today, in the current month). */
+function fallbackDate() {
+  const k = uploadKey(); if (k === nowKey()) return isoOf(new Date());
+  return isoOf(periodOf(k, state.settings.startDay || 1).end);
+}
 export function render(el) {
   host = el;
+  if (!mode && !busy) { if (!el.dataset.keepMonth) addKey = null; delete el.dataset.keepMonth; } // back to "this month" each visit
   if (busy) return; // progress UI is drawn by readShots
   if (state.ui.addMode === 'payslip') { state.ui.addMode = null; mode = 'payslip'; }
   if (mode === 'review' && review) return renderReview(el);
   if (mode === 'paste') return renderPaste(el);
   if (mode === 'payslip') return renderPayslip(el);
+  const k0 = uploadKey(), months = Array.from({ length: 13 }, (_, i) => shiftKey(nowKey(), -i));
   el.innerHTML = `
+    <div class="add-month${k0 === nowKey() ? '' : ' past'}">${ic('calendar')}<label for="add-k" class="sr">מוסיפים לחודש</label>
+      <select id="add-k">${months.map(k => `<option value="${k}" ${k === k0 ? 'selected' : ''}>${k === nowKey() ? 'החודש · ' : ''}${monthName(k)}</option>`).join('')}</select></div>
     <label class="option drop" id="shots-drop" role="button" tabindex="0" for="shots-in">
       <span class="opt-ic" style="--c:#14967C">${ic('images')}</span>
       <span class="opt-t"><b>צילומי מסך מהאשראי</b><small>אחד או כמה יחד</small></span>
@@ -70,6 +83,7 @@ export function render(el) {
       <li>אפשר כמה צילומים יחד. מה שמופיע פעמיים מסונן.</li>
       <li>באנדרואיד אפשר לשתף צילום מהגלריה ישר לכאן.</li>
       </ul></details>`;
+  $('#add-k', el).onchange = e => { addKey = e.target.value === nowKey() ? null : e.target.value; el.dataset.keepMonth = '1'; render(el); };
   const si = $('#shots-in', el);
   si.onchange = () => { const files = [...si.files]; si.value = ''; if (files.length) readShots(files); };
   const drop = $('#shots-drop', el);
@@ -80,7 +94,7 @@ export function render(el) {
   fi.onchange = () => { const files = [...fi.files]; fi.value = ''; if (files.length === 1) readFile(el, files[0]); else if (files.length) readFiles(el, files); };
   $('#opt-paste', el).onclick = () => { mode = 'paste'; render(el); };
   $('#opt-slip', el).onclick = () => { mode = 'payslip'; render(el); };
-  $('#opt-manual', el).onclick = () => openTxSheet(null);
+  $('#opt-manual', el).onclick = () => openTxSheet(null, uploadKey() === nowKey() ? null : fallbackDate());
 }
 
 // Paste an image (desktop: Ctrl+V a screenshot) while on the add screen.
@@ -120,7 +134,7 @@ export async function readShots(files) {
       } finally {
         files[i] = null; // drop our reference to the image right away
       }
-      const res = parseStatement(text, new Date());
+      const res = parseStatement(text, new Date(), fallbackDate());
       text = ''; // the raw text is not kept either
       removed += res.removed;
       groups.push(res.rows);
@@ -222,6 +236,7 @@ function showSlipResult(el, r) {
     const slip = { id: uid(), date, merchant: emp ? `משכורת - ${emp}` : 'משכורת', amount: net, kind: 'income', category: 'other', source: 'payslip',
       note: `תלוש חודש ${monthKey}${gross ? ` · ברוטו ${Math.round(gross)}` : ''}`, added: Date.now(), confirmed: true };
     // the same salary already came from the bank file: that row becomes the slip, so it is not counted twice
+    dropTypedSalary(txKey(slip, state.settings)); // a typed salary of that month is replaced by the slip
     const bankRow = state.tx.find(t => t.kind === 'income' && t.source !== 'payslip' && !t.ignored && samePurchase(t, slip, true));
     upsertTx([bankRow ? { ...bankRow, source: 'payslip', merchant: slip.merchant, note: slip.note, confirmed: true } : slip]);
     if ($('#sl-upd', el).checked) { state.settings.income = Math.round(net); persist(); }
@@ -272,7 +287,7 @@ async function parseOneFile(file, onStatus) {
   if (pdf) {
     const { readPdf } = await import('../pdf.js');
     const r = await readPdf(file, onStatus);
-    const res = parseStatement(r.text, new Date()); r.text = '';
+    const res = parseStatement(r.text, new Date(), fallbackDate()); r.text = '';
     rows = res.rows; bank = r.bank; removed = res.removed; pages = r.pages; scanned = r.scanned;
   } else {
     const sheets = await readWorkbook(file);
@@ -328,7 +343,7 @@ async function readPdfFile(el, file) {
   } catch (e) { console.error('pdf', e && (e.stack || e.message || e)); err = e && e.name === 'PasswordException' ? 'הקובץ נעול. צריך עותק בלי סיסמה.' : 'ה-PDF לא נקרא. אפשר לנסות אקסל מאותו אתר.'; }
   busy = null; file = null;
   if (err) { mode = null; render(el); $('#add-status', el).innerHTML = `<div class="notice bad">${ic('warning')}<span>${esc(err)}</span></div>`; return; }
-  const res = parseStatement(r.text, new Date()); r.text = '';
+  const res = parseStatement(r.text, new Date(), fallbackDate()); r.text = '';
   if (!res.rows.length) { mode = null; render(el); $('#add-status', el).innerHTML = `<div class="notice bad">${ic('warning')}<span>לא נמצאו קניות ב-PDF.</span></div>`; return; }
   review0card = null;
   buildReview([res.rows], r.bank ? 'bank' : 'pdf');
@@ -352,7 +367,7 @@ function renderPaste(el) {
   const ta = $('#paste-t', el);
   ta.oninput = () => { pasted = ta.value; };
   $('#paste-go', el).onclick = () => {
-    const res = parseStatement(ta.value);
+    const res = parseStatement(ta.value, new Date(), fallbackDate());
     if (!res.rows.length) { $('#paste-err', el).innerHTML = `<div class="notice bad">${ic('warning')}<span>לא נמצאו קניות בטקסט.</span></div>`; return; }
     pasted = ''; ta.value = '';
     review0card = null; buildReview([res.rows], 'paste'); review.removed = res.removed; mode = 'review'; render(el);
@@ -433,7 +448,7 @@ function renderReview(el) {
         <div class="rev-meta">${ic('calendar')}<span>${shortDate(r.date)}${r.time ? ' · ' + esc(r.time) : ''}</span>${r.place ? `<span>· ${esc(r.place)}</span>` : ''}${r.card ? `<span class="chip">${ic('card')}${esc(r.card)}</span>` : ''}
           ${r.dup ? `<span class="chip warn">${r.dup === 'saved' ? 'כבר שמורה' : 'בצילום אחר'}</span>` : ''}
           ${r.fixedId ? `<span class="chip lilac">${ic('lock')}קבועה</span>` : ''}${r.kind === 'card-payment' ? `<span class="chip">${ic('card')}חיוב האשראי - לא נספר</span>` : ''}${r.kind === 'income' ? `<span class="chip good">הכנסה</span>` : ''}${r.kind === 'expense' && r.category === 'refund' ? `<span class="chip back">${ic('arrow-u-up-left')}חזר · לא נספר</span>` : ''}${r.pending ? `<span class="chip">${ic('info')}טרם נקלט - השם יתעדכן בצילום הבא</span>` : r.kind === 'expense' && r.category === 'other' ? `<span class="chip warn">${ic('question')}קטגוריה?</span>` : r.auto ? `<span class="chip good">${ic('sparkle')}סווג לבד</span>` : ''}${r.installment ? `<span class="chip">תשלום ${esc(r.installment)}</span>` : ''}
-          ${r.foreign ? `<span class="chip peach">מט"ח</span>` : ''}${r.suspect ? `<span class="chip bad-soft">${ic('warning')}${r.suspect === 'range' ? 'סכום ותאריך?' : 'סכום?'}</span>` : ''}${r.guessed ? `<span class="chip warn">תאריך?</span>` : ''}${r.amount < 0 ? `<span class="chip good">חזר</span>` : ''}</div>
+          ${txKey({ ...r, source: r.src || review.source }, state.settings) !== uploadKey() ? `<span class="chip lilac">${ic('calendar')}${monthName(txKey({ ...r, source: r.src || review.source }, state.settings)).split(' ')[0]}</span>` : ''}${r.foreign ? `<span class="chip peach">מט"ח</span>` : ''}${r.suspect ? `<span class="chip bad-soft">${ic('warning')}${r.suspect === 'range' ? 'סכום ותאריך?' : 'סכום?'}</span>` : ''}${r.guessed ? `<span class="chip warn">תאריך?</span>` : ''}${r.amount < 0 ? `<span class="chip good">חזר</span>` : ''}</div>
         <div class="rev-cat" ${r.kind === 'expense' ? '' : 'hidden'}><select data-k="category" aria-label="קטגוריה">${catOptions(r.category)}</select></div>
         <details class="rev-edit"><summary>${ic('pencil')}תיקון</summary><div class="rev-f">
           <div class="field wide"><label for="rv-m-${i}">שם</label><input id="rv-m-${i}" type="text" data-k="merchant" value="${esc(r.merchant)}"></div>
@@ -514,13 +529,16 @@ function save(el) {
   let learned = false;
   for (const r of chosen) if (r.touched && r.kind === 'expense' && r.category !== 'refund') { state.settings.rules[normMerchant(r.merchant)] = r.category; learned = true; }
   if (learned) persist();
+  // a salary from a bank file replaces a salary that was typed by hand for the same month
+  for (const r of chosen) if (r.kind === 'income' && isSalary({ ...r, source: r.src || review.source }, state.settings)) dropTypedSalary(txKey({ ...r, source: r.src || review.source }, state.settings));
   const stored = upsertTx(chosen.map((r, i) => ({ id: r.id, date: r.date, chargeDate: r.chargeDate || undefined, dateGuessed: r.dateGuessed && r.date === r.origDate ? true : undefined, time: /^\d{2}:\d{2}$/.test(r.time || '') ? r.time : null, merchant: cleanField(r.merchant), place: cleanField(r.place, 40),
     card: /^\d{4}$/.test(r.card || '') ? r.card : null, amount: num(r.amount), kind: r.kind, category: r.category, fixedId: r.kind === 'expense' ? r.fixedId : null, installment: r.installment,
     foreign: r.foreign, note: r.note, source: r.src || review.source, added: now + i })));
   const fix = review.rows.filter(r => r.dup === 'saved').map(savedFix).filter(Boolean);
   if (fix.length) upsertTx(fix);
   const keys = [...new Set(chosen.map(r => txKey({ ...r, source: r.src || review.source }, state.settings)))].sort();
-  if (keys.length && !keys.includes(state.ui.curKey)) state.ui.curKey = keys[keys.length - 1];
+  if (keys.includes(uploadKey())) state.ui.curKey = uploadKey(); else if (keys.length && !keys.includes(state.ui.curKey)) state.ui.curKey = keys[keys.length - 1];
+  addKey = null;
   review = null; mode = null; fileCtx = null;
   const lost = chosen.length - stored;
   toast(`נשמרו ${stored} תנועות${fix.length ? ` · ${fix.length} עודכנו` : ''}${lost ? ` · ${lost} לא נשמרו (תאריך שגוי)` : ''}`);

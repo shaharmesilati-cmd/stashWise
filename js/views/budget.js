@@ -1,6 +1,6 @@
-import { state, persist, changed, CAT_COLORS, CAT_ICONS, addCategory } from '../store.js';
-import { monthSummary, budgetKeyOf, isoOf } from '../calc.js';
-import { $, $$, esc, ic, money, num, uid, toast, armConfirm, fmt0 } from '../util.js';
+import { state, persist, changed, CAT_COLORS, CAT_ICONS, addCategory, monthSalary, setMonthSalary } from '../store.js';
+import { monthSummary, budgetKeyOf, isoOf, shiftKey } from '../calc.js';
+import { $, $$, esc, ic, money, num, uid, toast, armConfirm, fmt0, monthName } from '../util.js';
 import { catIcon } from './parts.js';
 
 const ICON_NAMES = { 'shopping-cart': 'עגלת קניות', 'fork-knife': 'אוכל', car: 'רכב', 't-shirt': 'בגדים', 'house-line': 'בית', 'first-aid': 'בריאות', popcorn: 'בילויים', wifi: 'תקשורת', gift: 'מתנה', 'dots-circle': 'שונות', coffee: 'קפה', airplane: 'טיסה', baby: 'תינוק', barbell: 'כושר', paw: 'חיות מחמד', book: 'ספר', lightning: 'חשמל', graduation: 'לימודים', gas: 'דלק', bus: 'תחבורה ציבורית', heart: 'לב', pill: 'תרופות', scissors: 'מספרה', game: 'משחקים', 'arrow-u-up-left': 'כסף שחזר', tag: 'תגית' };
@@ -39,13 +39,18 @@ export function render(el) {
   el.innerHTML = `
   <section class="card"><div class="card-h"><h2>${ic('hand-coins')} הכנסה</h2></div>
     <div class="row2">
-      <div class="field"><label for="bd-inc">משכורת חודשית (נטו)</label><input id="bd-inc" type="number" inputmode="decimal" value="${S.income || ''}" placeholder="למשל 12000"></div>
+      <div class="field"><label for="bd-inc">משכורת רגילה (נטו)</label><input id="bd-inc" type="number" inputmode="decimal" value="${S.income || ''}" placeholder="למשל 12000"></div>
       <div class="field"><label for="bd-sd">חודש התקציב מתחיל ב-</label><select id="bd-sd">${Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}" ${S.startDay === i + 1 ? 'selected' : ''}>${i + 1} לחודש</option>`).join('')}</select></div>
       <div class="field" style="grid-column:1/-1"><label for="bd-bc">קנייה באשראי נספרת</label><select id="bd-bc">
         <option value="0" ${S.byCharge ? '' : 'selected'}>בחודש שבו קניתי</option>
         <option value="1" ${S.byCharge ? 'selected' : ''}>בחודש שבו האשראי יורד (תזרים)</option></select></div>
     </div>
     <div id="bd-sum">${summaryHTML()}</div></section>
+
+  <section class="card"><div class="card-h"><h2>${ic('calendar')} משכורת לפי חודש</h2></div>
+    <div class="sal-list">${Array.from({ length: 7 }, (_, i) => shiftKey(nowKey(), -i)).map(k => { const v = monthSalary(k); return `<div class="sal-row">
+      <label for="sal-${k}">${monthName(k)}</label>
+      <div class="money-in xs"><span>₪</span><input id="sal-${k}" data-sal="${k}" type="text" inputmode="numeric" value="${v ? fmt0(v) : ''}" placeholder="—"></div></div>`; }).join('')}</div></section>
 
   <section class="card"><div class="card-h"><h2>${ic('lock')} הוצאות קבועות</h2></div>
     <div class="elist">${S.fixed.filter(f => !f.until).map(f => `<div class="erow fx">
@@ -95,6 +100,18 @@ export function render(el) {
 
 function wire(el) {
   const S = state.settings;
+  // a different salary every month: typing replaces that month's salary (it never adds up)
+  $$('[data-sal]', el).forEach(i => {
+    i.oninput = () => { const d = i.value.replace(/[^\d]/g, ''); i.value = d ? Number(d).toLocaleString('en-US') : ''; };
+    i.onchange = () => {
+      const k = i.dataset.sal, v = num(i.value);
+      const { fromOther } = setMonthSalary(k, v);
+      changed('settings');
+      const m = monthName(k).split(' ')[0];
+      toast(v && fromOther > v ? `ב${m} כבר יש משכורת של ${money(fromOther).replace(/<[^>]+>/g, '')} (מהבנק או מתלוש). אפשר לשנות אותה בתנועות.` : `${m}: נשמר`);
+      const now = monthSalary(k); i.value = now ? fmt0(now) : '';
+    };
+  });
   $('#bd-inc', el).oninput = e => { S.income = Math.max(0, num(e.target.value)); save(); };
   $('#bd-bc', el).onchange = e => { S.byCharge = e.target.value === '1'; persist(); changed('month'); toast(S.byCharge ? 'מעכשיו קנייה באשראי נספרת בחודש שבו הכסף יורד מהחשבון.' : 'מעכשיו קנייה נספרת בחודש שבו קנית.'); };
   $('#bd-sd', el).onchange = e => { S.startDay = +e.target.value; state.ui.curKey = budgetKeyOf(isoOf(new Date()), S.startDay); persist(); changed('month'); };

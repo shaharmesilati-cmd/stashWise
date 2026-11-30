@@ -32,7 +32,7 @@ export const isRefund = t => t.category === REFUND && t.kind !== 'income' && t.k
 export const isCardTx = t => t.kind === 'expense' && (/^\d{4}$/.test(t.card || '') || ['shots', 'screenshot', 'card', 'pdf', 'paste'].includes(t.source));
 /** The budget month a transaction counts in. With "byCharge", card purchases count when the card is charged. */
 /** A salary-size income (or a salary slip). It funds the month it arrives for, even if it came a few days early. */
-export const isSalary = (t, settings = {}) => t.kind === 'income' && (t.source === 'payslip' || Number(t.amount) >= Math.max(1500, (Number(settings.income) || 0) * 0.4));
+export const isSalary = (t, settings = {}) => t.kind === 'income' && (t.source === 'payslip' || t.source === 'salary' || Number(t.amount) >= Math.max(1500, (Number(settings.income) || 0) * 0.4));
 export function txKey(t, settings = {}) {
   const sd = settings.startDay || 1;
   // the salary of the 1st sometimes lands on the 28th-31st (weekends, holidays): it still belongs to the month it is for
@@ -57,6 +57,13 @@ const sum = (list, f = t => t.amount) => list.reduce((a, t) => a + (Number(f(t))
  *   - with no history yet, the salary typed in the budget screen is used.
  * Returns { income, source: 'actual' | 'estimate' | 'planned', estimate }.
  */
+/** The salary rows of a month: salary-size, typed, from a slip, or an income that comes back every month (a second earner). */
+export function salaryRows(settings, allTx, key) {
+  const incomeIn = k => allTx.filter(t => t.kind === 'income' && !t.ignored && t.date && txKey(t, settings) === k);
+  const pastAll = [1, 2, 3].map(n => incomeIn(shiftKey(key, -n)));
+  const recurs = a => a >= 1500 && pastAll.filter(l => l.some(t => Math.abs(t.amount - a) <= a * 0.15)).length >= 2;
+  return incomeIn(key).filter(t => isSalary(t, settings) || recurs(Number(t.amount)));
+}
 export function incomeOf(settings, allTx, key) {
   const incomeIn = k => allTx.filter(t => t.kind === 'income' && !t.ignored && t.date && txKey(t, settings) === k);
   // a "salary" is salary-size, or an income of 1500+ that comes back (about the same amount) in 2 of the last 3 months:
@@ -71,9 +78,10 @@ export function incomeOf(settings, allTx, key) {
   const count = past.length ? Math.min(...past.map(l => l.length)) : 1; // how many salaries a month usually has (two earners = 2)
   const now = incomeIn(key), salNow = now.filter(sal), got = sum(salNow), other = sum(now.filter(t => !sal(t)));
   const slip = salNow.some(t => t.source === 'payslip');
+  const typed = salNow.some(t => t.source === 'salary'); // the user typed this month's salary: that is the answer
   const arrived = past.length
-    ? (salNow.length >= count && got >= estimate * 0.5) || got >= estimate || (slip && count <= 1)
-    : slip || (planned > 0 ? got >= planned * 0.5 : got > 0);
+    ? typed || (salNow.length >= count && got >= estimate * 0.5) || got >= estimate || (slip && count <= 1)
+    : typed || slip || (planned > 0 ? got >= planned * 0.5 : got > 0);
   if (arrived) return { income: got + other, source: 'actual', estimate };
   // still waiting: the cautious estimate (a salary that already came is part of it), plus any small extra income
   return { income: Math.max(estimate, got) + other, source: past.length ? 'estimate' : 'planned', estimate };

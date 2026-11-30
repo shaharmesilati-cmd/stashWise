@@ -61,7 +61,8 @@ export function looksLikeDate(raw, today = new Date()) {
 }
 
 /** Returns { rows, removed } - rows are purchases, removed is the number of sensitive items that were wiped. */
-export function parseStatement(text, today = new Date()) {
+/** fallbackIso: the date for a row whose date could not be read (the last day of the month chosen for the upload). */
+export function parseStatement(text, today = new Date(), fallbackIso = null) {
   const { text: safe, removed } = redactSensitive(text);
   const tokens = [];
   let seenContent = false, seenAmount = false;
@@ -158,7 +159,7 @@ export function parseStatement(text, today = new Date()) {
     removed,
     rows: rows.map(r => {
       if (r.date) lastDate = r.date;
-      return { card: r.card || firstCard || null, date: r.date || lastDate || isoOf(today), time: r.time || null, merchant: r.name, place: placeOf(r.name), amount: r.amount,
+      return { card: r.card || firstCard || null, date: r.date || lastDate || fallbackIso || isoOf(today), time: r.time || null, merchant: r.name, place: placeOf(r.name), amount: r.amount,
         installment: r.inst || null, foreign: !!r.fx, kind: r.inc ? 'income' : undefined, amount: r.inc ? Math.abs(r.amount) : r.credit ? -Math.abs(r.amount) : r.amount, dateGuessed: !r.date,
         suspect: looksLikeDate(r.raw, today) };
     }),

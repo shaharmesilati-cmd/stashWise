@@ -777,3 +777,72 @@ input[type=range]:focus-visible { box-shadow: 0 0 0 3px rgba(0, 119, 182, .35); 
 
 .hp.warn-soft { background: var(--orange-soft); color: #A94512; }
 .coins.static .ic { opacity: .35; }
+
+/* v3.10 - salary per month */
+.sal-list { display: grid; gap: 8px; }
+.sal-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; }
+.sal-row label { font-weight: 600; color: var(--ink); }
+.money-in.xs { display: flex; align-items: center; gap: 4px; max-width: 150px; border: 1px solid #8A93A5; border-radius: 12px; padding: 0 10px; background: #fff; }
+.money-in.xs span { color: var(--muted); font-weight: 700; }
+.money-in.xs input { border: 0 !important; padding: 10px 0; width: 100%; font-size: 17px !important; font-weight: 700; line-height: 1.2; height: auto; min-height: 0; text-align: start; direction: ltr; background: transparent; outline: none; box-shadow: none; }
+.money-in.xs span { font-size: 15px; }
+.money-in.xs:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+/* v3.10 - which month an upload is for */
+.add-month { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 4px 12px; border-radius: 14px; background: var(--primary-soft, #E6F4FB); color: #006AA3; width: fit-content; }
+.add-month select { border: 0 !important; background: transparent; font-weight: 700; color: inherit; padding: 10px 4px; min-height: 44px; }
+.add-month.past { background: var(--orange-soft); color: #A94512; }
+
+/* ===== v3.10 - "liquid glass": a light, translucent material only on what floats above the content
+   (tab bar, month pill, header buttons, toasts, the save bar) and a soft, springy response on every button.
+   Text sits on near-opaque surfaces so contrast stays AA; without backdrop-filter support it falls back to solid white. ===== */
+:root {
+  --glass-bg: rgba(255, 255, 255, .64);
+  --glass-line: rgba(255, 255, 255, .75);
+  --glass-edge: rgba(16, 24, 40, .07);
+  --glass-hi: inset 0 1px 0 rgba(255, 255, 255, .95), inset 0 -1px 0 rgba(16, 24, 40, .04);
+  --glass-drop: 0 10px 30px rgba(16, 24, 40, .10), 0 2px 6px rgba(16, 24, 40, .05);
+  --glass-blur: blur(22px) saturate(180%);
+  --press: cubic-bezier(.34, 1.56, .64, 1);
+}
+/* the header: content scrolls softly under it */
+.top { background: linear-gradient(180deg, rgba(255,255,255,.92), rgba(255,255,255,.72)); border-bottom: 0; backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); }
+.month, .top .icon-btn { background: var(--glass-bg); border: 1px solid var(--glass-line); box-shadow: var(--glass-hi), 0 0 0 1px var(--glass-edge), 0 4px 14px rgba(16,24,40,.06); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); }
+.top .icon-btn { border-radius: 50%; }
+/* the tab bar floats as one glass capsule */
+.tabs { inset: auto 10px calc(10px + env(safe-area-inset-bottom)) 10px; padding: 6px 6px; border: 1px solid var(--glass-line); border-radius: 28px;
+  background: var(--glass-bg); box-shadow: var(--glass-hi), 0 0 0 1px var(--glass-edge), var(--glass-drop); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); }
+.tabs a { border-radius: 20px; transition: background .2s ease, color .2s ease, transform .15s var(--press); }
+.tabs a.on:not(.tab-add) { background: rgba(0, 119, 182, .10); color: #006AA3; }
+.tabs a:active { transform: scale(.94); }
+.tab-add .plus, .tabs a.tab-add.on .plus { position: relative; overflow: hidden; border-radius: 20px; background: linear-gradient(180deg, #0A86C9, #0077B6 55%, #006AA3);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.45), 0 10px 22px rgba(0, 119, 182, .32); }
+.tab-add .plus::after { content: ''; position: absolute; inset: 0 0 52% 0; background: linear-gradient(180deg, rgba(255,255,255,.35), rgba(255,255,255,0)); pointer-events: none; }
+.wrap { padding-bottom: calc(118px + env(safe-area-inset-bottom)); }
+.savebar { bottom: calc(96px + env(safe-area-inset-bottom)); }
+@media (min-width: 760px) { .tabs { inset: auto 0 14px 0; } }
+/* buttons: depth from light, not from borders; they give a little when pressed */
+.btn { border: 1px solid rgba(16, 24, 40, .08); background: rgba(255, 255, 255, .86); box-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 1px 2px rgba(16,24,40,.05), 0 4px 12px rgba(16,24,40,.05);
+  transition: transform .16s var(--press), box-shadow .2s ease, filter .2s ease; }
+.btn:active:not(:disabled) { transform: scale(.97); box-shadow: inset 0 1px 0 rgba(255,255,255,.6), 0 1px 2px rgba(16,24,40,.06); }
+.btn.primary { border-color: transparent; background: linear-gradient(180deg, #0A86C9 0%, #0077B6 48%, #006AA3 100%); box-shadow: inset 0 1px 0 rgba(255,255,255,.38), 0 6px 16px rgba(0, 119, 182, .26); }
+.btn.gold { border-color: transparent; background: linear-gradient(180deg, #FFD15C 0%, #F6B829 55%, #EBA710 100%); box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 6px 16px rgba(233, 168, 15, .28); }
+.btn.ghost { background: rgba(16, 24, 40, .045); border-color: transparent; box-shadow: none; }
+.btn.danger { background: rgba(255, 255, 255, .9); }
+.btn:disabled { opacity: .55; }
+.qchip, .seg button, .icon-btn, .option, .mtile, .sp-row, .analysis-btn, .wstep { transition: transform .16s var(--press), background .2s ease; }
+.qchip:active, .seg button:active, .icon-btn:active, .option:active, .mtile:active, .sp-row:active, .analysis-btn:active, .wstep:active { transform: scale(.97); }
+.seg { background: rgba(16, 24, 40, .05); }
+.seg button.on { background: #fff; box-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 2px 8px rgba(16,24,40,.10); }
+/* toasts and the save bar: dark and light glass */
+.toast { background: rgba(28, 33, 46, .84); border: 1px solid rgba(255,255,255,.10); border-radius: 20px; box-shadow: 0 14px 34px rgba(16,24,40,.25); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); }
+.savebar { background: var(--glass-bg); border: 1px solid var(--glass-line); border-radius: 22px; box-shadow: var(--glass-hi), 0 0 0 1px var(--glass-edge), var(--glass-drop); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); }
+/* sheets: a softer veil behind, a grabber on top */
+.sheet-bg { background: rgba(20, 28, 45, .28); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+.sheet { border-radius: 28px 28px 0 0; position: relative; }
+.sheet::before { content: ''; position: sticky; display: block; top: 6px; width: 38px; height: 5px; margin: 6px auto 2px; border-radius: 3px; background: rgba(16, 24, 40, .16); z-index: 2; }
+.add-month { box-shadow: inset 0 1px 0 rgba(255,255,255,.8); }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .top, .month, .top .icon-btn, .tabs, .savebar { background: rgba(255, 255, 255, .97); }
+  .toast { background: rgba(28, 33, 46, .97); }
+}

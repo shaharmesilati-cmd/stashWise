@@ -1,7 +1,7 @@
 // Home: one calm screen. The big number is what you can safely spend today.
 // Below it: ONE next step, the savings goal with your streak, top categories, last purchases.
 // Everything else (charts, comparisons) lives behind "ניתוח החודש".
-import { state, catById, upsertTx, persist, changed, addCategory } from '../store.js';
+import { state, catById, upsertTx, persist, changed, addCategory, monthSalary, setMonthSalary } from '../store.js';
 import { monthSummary, shiftKey, normMerchant, dailyBank, isoOf, periodOf, budgetKeyOf } from '../calc.js';
 import { $, $$, esc, ic, money, fmt0, MONTHS, openSheet, toast, shortDate } from '../util.js';
 import { txRow, catIcon } from './parts.js';
@@ -290,6 +290,21 @@ function openAllCats() {
 const monthLabel = k => `${MONTHS[+k.slice(5) - 1]} ${k.slice(0, 4)}`;
 
 /** The salary, asked in one field. */
+/** The salary of one month, typed in one field. Replaces what was typed before for that month. */
+function openSalary(key) {
+  const cur = monthSalary(key);
+  openSheet(`משכורת ${monthLabel(key)}`, `<div class="money-in"><span>₪</span><input id="sal-in" type="text" inputmode="numeric" value="${cur ? fmt0(cur) : ''}" aria-label="המשכורת של החודש, נטו" placeholder="${fmt0(state.settings.income || 0)}"></div>
+    <button class="btn primary wide" id="sal-ok" type="button">${ic('check')}שמירה</button>`, (sh, close) => {
+    const inp = $('#sal-in', sh); setTimeout(() => inp.focus(), 250);
+    inp.oninput = () => { const d = inp.value.replace(/[^\d]/g, ''); inp.value = d ? Number(d).toLocaleString('en-US') : ''; };
+    const ok = () => {
+      const v = Math.round(parseFloat(inp.value.replace(/[^\d.]/g, '')));
+      if (!(v > 0)) { inp.classList.remove('shake'); void inp.offsetWidth; inp.classList.add('shake'); inp.focus(); return; }
+      setMonthSalary(key, v); close(); changed('settings'); toast(`משכורת ${monthLabel(key).split(' ')[0]}: ${money(v).replace(/<[^>]+>/g, '')}`);
+    };
+    $('#sal-ok', sh).onclick = ok; inp.onkeydown = e => { if (e.key === 'Enter') ok(); };
+  });
+}
 function wireWelcome(el) {
   const b = $('#w-income', el); if (!b) return;
   b.onclick = () => openSheet('כמה נכנס לי בחודש', `<div class="money-in"><span>₪</span><input id="w-inc" type="text" inputmode="numeric" pattern="[0-9]*" value="${state.settings.income || ''}" aria-label="המשכורת בחודש, נטו" placeholder="0"></div>
@@ -333,8 +348,12 @@ function nextStep(S, C, key, B) {
       <button class="btn small gold" type="button" data-close-day="${Math.round(B.balance)}">${ic('lock-key')}להעביר לחיסכון</button></section>`;
   const hasSlip = C.incomeSource === 'actual'; // the salary of this month already came in (slip or bank)
   const newUser = !state.tx.some(t => t.date && t.date < isoOf(C.start)); // first month: no reminders yet
+  // a past month without its salary: one tap to type it (every month can have a different salary)
+  if (!C.isCurrent && C.elapsed > 0 && !hasSlip && C.inPeriod.length && key >= shiftKey(budgetKeyOf(isoOf(new Date()), S.startDay || 1), -2))
+    return `<section class="card next slip"><div class="nx-h"><span class="nx-ic">${ic('hand-coins')}</span><b>מה הייתה המשכורת ב${monthLabel(key).split(' ')[0]}?</b></div>
+      <div class="btn-row"><button class="btn small gold" type="button" data-salary="${key}">${ic('pencil')}הזנת משכורת</button></div></section>`;
   if (C.isCurrent && !hasSlip && !newUser && new Date().getDate() >= 5)
-    return `<section class="card next slip"><div class="nx-h"><span class="nx-ic">${ic('hand-coins')}</span><b>הגיע תלוש המשכורת?</b></div><a class="btn small gold" href="#add" data-go="payslip">${ic('scan')}העלאת תלוש</a></section>`;
+    return `<section class="card next slip"><div class="nx-h"><span class="nx-ic">${ic('hand-coins')}</span><b>נכנסה המשכורת?</b></div><div class="btn-row"><button class="btn small gold" type="button" data-salary="${key}">${ic('pencil')}הזנה</button><a class="btn small" href="#add" data-go="payslip">${ic('scan')}תלוש</a></div></section>`;
   const days = S.lastBackup ? (Date.now() - S.lastBackup) / 86400000 : Infinity;
   const since = state.tx.length ? (Date.now() - Math.min(...state.tx.map(t => t.added || Date.now()))) / 86400000 : 0;
   if (days >= 7 && (state.tx.length >= 30 || (state.tx.length >= 5 && since >= 7)))
@@ -392,6 +411,7 @@ function wire(el, cats) {
     if (amt > 0) moveToSavings(amt, isoOf(periodOf(prev, S.startDay || 1).end), () => { S.closed = was; });
     else changed('settings');
   });
+  $$('[data-salary]', el).forEach(b => b.onclick = () => openSalary(b.dataset.salary));
   const go = $('[data-go="payslip"]', el);
   if (go) go.onclick = () => { state.ui.addMode = 'payslip'; };
   const dep = $('#dep', el);
