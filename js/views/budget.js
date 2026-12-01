@@ -102,17 +102,23 @@ export function render(el) {
 
 function wire(el) {
   const S = state.settings;
-  // a different salary every month: typing replaces that month's salary (it never adds up)
+  // a different salary every month: typing replaces that month's salary (it never adds up).
+  // Saved while typing (after a short pause) and again when leaving the field - NOT on "change": on iPhone, Safari skips
+  // that event once code has re-formatted the field (the thousands comma), so the salary was never saved.
   $$('[data-sal]', el).forEach(i => {
-    i.oninput = () => { const d = i.value.replace(/[^\d]/g, ''); i.value = d ? Number(d).toLocaleString('en-US') : ''; };
-    i.onchange = () => {
-      const k = i.dataset.sal, v = num(i.value);
-      const { fromOther } = setMonthSalary(k, v);
-      changed('settings');
-      const m = monthName(shiftKey(k, -1)).split(' ')[0]; // shown by work month
-      toast(`${m}: ${v ? money(v).replace(/<[^>]+>/g, '') : 'לפי מה שנכנס'}`);
-      const now = monthSalary(k); i.value = now ? fmt0(now) : '';
+    const k = i.dataset.sal; let last = monthSalary(k), t = null;
+    const commit = quiet => {
+      clearTimeout(t);
+      const v = num(i.value); if (v === last) return;
+      setMonthSalary(k, v); last = v; changed('settings');
+      if (!quiet) { const m = monthName(shiftKey(k, -1)).split(' ')[0]; toast(`${m}: ${v ? money(v).replace(/<[^>]+>/g, '') : 'לפי מה שנכנס'}`); }
     };
+    i.oninput = () => {
+      const d = i.value.replace(/[^\d]/g, ''); i.value = d ? Number(d).toLocaleString('en-US') : '';
+      clearTimeout(t); t = setTimeout(() => commit(true), 700);
+    };
+    i.onblur = () => { commit(false); const now = monthSalary(k); i.value = now ? fmt0(now) : ''; last = now; };
+    i.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); i.blur(); } };
   });
   $('#bd-base', el).oninput = e => { S.baseIncome = Math.max(0, num(e.target.value)); save(); };
   $('#bd-inc', el).oninput = e => { S.income = Math.max(0, num(e.target.value)); save(); };
