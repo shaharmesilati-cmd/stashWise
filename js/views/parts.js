@@ -17,7 +17,7 @@ export function txRow(t, inDay = false) {
     ${isIncome ? `<span class="cat-ic" style="--c:#21A38A">${ic('hand-coins')}</span>` : catIcon(c)}
     <span class="tx-mid"><span class="tx-m"><bdi>${esc(t.merchant)}</bdi></span>
       <span class="tx-s">${inDay ? (t.time ? `<span>${esc(t.time)}</span>` : '') : `<span>${shortDate(t.date)}${t.time ? ' · ' + esc(t.time) : ''}</span>`}${t.place ? `<span>${esc(t.place)}</span>` : ''}${t.card ? `<span class="chip">${ic('card')}${esc(t.card)}</span>` : ''}${isIncome || t.kind === 'card-payment' || t.category === 'refund' ? '' : `<span>${esc(c.name)}</span>`}
-      ${kind}${f ? `<span class="chip lilac">${ic('lock')}קבועה</span>` : ''}
+      ${kind}${t.overridden ? `<span class="chip">הוחלף בהקלדה</span>` : ''}${f ? `<span class="chip lilac">${ic('lock')}קבועה</span>` : ''}
       ${t.installment ? `<span class="chip">תשלום ${esc(t.installment)}</span>` : ''}
       ${t.foreign ? `<span class="chip peach">מט"ח</span>` : ''}</span></span>
     <span class="tx-a ${isIncome || t.amount < 0 ? 'pos' : ''} ${t.kind === 'card-payment' ? 'dim' : t.category === 'refund' && !isIncome ? 'back' : ''}">${isIncome ? money(t.amount, 'auto').replace('<span class="num">', '<span class="num">+') : money(t.amount, 'auto')}</span>

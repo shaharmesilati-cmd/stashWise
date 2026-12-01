@@ -29,6 +29,8 @@ export function normalizeSettings(d) {
   s.autoLockMin = [1, 5, 15, 30].includes(+d.autoLockMin) ? +d.autoLockMin : 5;
   s.lastBackup = Number(d.lastBackup) || 0;
   s.byCharge = d.byCharge === true;
+  s.smooth = d.smooth !== false; // base salary + cushion (on unless turned off)
+  s.baseIncome = pos(d.baseIncome); // 0 = automatic (lowest of the last 3 salaries)
   s.closed = /^\d{4}-\d{2}$/.test(d.closed || '') ? d.closed : ''; // the last month whose summary card was handled
   s.locks = (Array.isArray(d.locks) ? d.locks : []).filter(l => l && validISO(l.date) && Number(l.amount) > 0).map(l => ({ id: String(l.id || uid()), date: l.date, amount: Math.round(Number(l.amount)) })).slice(-600);
   if (d.savings) s.savings = { mode: d.savings.mode === 'fixed' ? 'fixed' : 'percent', value: d.savings.mode === 'fixed' ? pos(d.savings.value) : Math.min(100, pos(d.savings.value)) };
@@ -56,7 +58,7 @@ export function normalizeTx(t) {
     merchant: str(t.merchant) || 'ללא שם', amount: Math.round(num(t.amount) * 100) / 100,
     category: str(t.category, 40) || 'other', kind: ['expense', 'income', 'card-payment'].includes(t.kind) ? t.kind : 'expense',
     fixedId: t.fixedId ? str(t.fixedId) : null, installment: t.installment ? str(t.installment, 12) : null, foreign: !!t.foreign,
-    note: str(t.note, 120), source: str(t.source, 12) || 'manual', confirmed: !!t.confirmed, added: Number(t.added) || Date.now(), ignored: !!t.ignored,
+    note: str(t.note, 120), source: str(t.source, 12) || 'manual', confirmed: !!t.confirmed, added: Number(t.added) || Date.now(), ignored: !!t.ignored, overridden: t.overridden === true || undefined,
   };
 }
 
@@ -154,14 +156,17 @@ export function monthSalary(key) {
  * Returns { fromOther }: how much of the month came from other rows.
  */
 export function setMonthSalary(key, amount) {
-  const S = state.settings, sd = S.startDay || 1;
-  const inMonth = state.tx.filter(t => t.kind === 'income' && !t.ignored && t.date && txKey(t, S) === key);
-  const typed = new Set(inMonth.filter(t => t.source === 'salary').map(t => t.id));
-  const fromOther = salaryRows(S, state.tx, key).filter(t => !typed.has(t.id)).reduce((a, t) => a + (Number(t.amount) || 0), 0);
-  state.tx = state.tx.filter(t => !typed.has(t.id));
-  const need = Math.round((Math.max(0, Number(amount) || 0) - fromOther) * 100) / 100;
-  if (need > 0) {
-    const n = normalizeTx({ id: uid(), date: isoOf(periodOf(key, sd).start), merchant: 'משכורת', amount: need, kind: 'income', category: 'other', source: 'salary', confirmed: true, added: Date.now() });
+  const S = state.settings, sd = S.startDay || 1, v = Math.round(Math.max(0, Number(amount) || 0) * 100) / 100;
+  const inKey = t => t.kind === 'income' && t.date && txKey(t, S) === key;
+  // 1. forget what was typed before for this month, and bring back the salary rows it had set aside
+  state.tx = state.tx.filter(t => !(inKey(t) && t.source === 'salary'));
+  for (const t of state.tx) if (inKey(t) && t.overridden) { t.ignored = false; t.overridden = undefined; }
+  const fromOther = salaryRows(S, state.tx, key).reduce((a, t) => a + (Number(t.amount) || 0), 0);
+  // 2. what is typed IS the salary of the month: other salary rows of that month are set aside (kept, not counted)
+  if (v > 0) {
+    const others = new Set(salaryRows(S, state.tx, key).map(t => t.id));
+    for (const t of state.tx) if (others.has(t.id)) { t.ignored = true; t.overridden = true; }
+    const n = normalizeTx({ id: uid(), date: isoOf(periodOf(key, sd).start), merchant: 'משכורת', amount: v, kind: 'income', category: 'other', source: 'salary', confirmed: true, added: Date.now() });
     if (n) state.tx.push(n);
   }
   persist();

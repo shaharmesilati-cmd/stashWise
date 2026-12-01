@@ -530,10 +530,12 @@ function save(el) {
   for (const r of chosen) if (r.touched && r.kind === 'expense' && r.category !== 'refund') { state.settings.rules[normMerchant(r.merchant)] = r.category; learned = true; }
   if (learned) persist();
   // a salary from a bank file replaces a salary that was typed by hand for the same month
-  for (const r of chosen) if (r.kind === 'income' && isSalary({ ...r, source: r.src || review.source }, state.settings)) dropTypedSalary(txKey({ ...r, source: r.src || review.source }, state.settings));
+  // a month whose salary was typed by hand keeps it: a salary from a bank file is saved but set aside
+  const typedKeys = new Set(state.tx.filter(t => t.source === 'salary' && t.kind === 'income').map(t => txKey(t, state.settings)));
+  for (const r of chosen) if (r.kind === 'income' && isSalary({ ...r, source: r.src || review.source }, state.settings) && typedKeys.has(txKey({ ...r, source: r.src || review.source }, state.settings))) { r.ignored = true; r.overridden = true; }
   const stored = upsertTx(chosen.map((r, i) => ({ id: r.id, date: r.date, chargeDate: r.chargeDate || undefined, dateGuessed: r.dateGuessed && r.date === r.origDate ? true : undefined, time: /^\d{2}:\d{2}$/.test(r.time || '') ? r.time : null, merchant: cleanField(r.merchant), place: cleanField(r.place, 40),
     card: /^\d{4}$/.test(r.card || '') ? r.card : null, amount: num(r.amount), kind: r.kind, category: r.category, fixedId: r.kind === 'expense' ? r.fixedId : null, installment: r.installment,
-    foreign: r.foreign, note: r.note, source: r.src || review.source, added: now + i })));
+    foreign: r.foreign, note: r.note, source: r.src || review.source, ignored: r.ignored, overridden: r.overridden, added: now + i })));
   const fix = review.rows.filter(r => r.dup === 'saved').map(savedFix).filter(Boolean);
   if (fix.length) upsertTx(fix);
   const keys = [...new Set(chosen.map(r => txKey({ ...r, source: r.src || review.source }, state.settings)))].sort();

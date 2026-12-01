@@ -764,7 +764,7 @@ console.log('v1.2 tests passed');
 {
   const store = await import('../js/store.js');
   const { incomeOf, monthSummary } = await import('../js/calc.js');
-  store.state.settings = store.normalizeSettings({ income: 10000 });
+  store.state.settings = store.normalizeSettings({ smooth: false, income: 10000 });
   store.state.tx = [];
   store.setMonthSalary('2026-09', 9200); store.setMonthSalary('2026-10', 11350); store.setMonthSalary('2026-11', 10100);
   const S = store.state.settings, T = store.state.tx;
@@ -775,15 +775,15 @@ console.log('v1.2 tests passed');
   // changing a month replaces, never adds up
   store.setMonthSalary('2026-10', 11000);
   assert.equal(store.monthSalary('2026-10'), 11000); assert.equal(T.filter(t => t.source === 'salary').length, 3);
-  // a month that already has the salary from the bank: only the difference is added, and 0 clears the typed part
+  // a month that already has the salary from the bank: what is typed IS the salary (the bank row is set aside, not deleted)
   store.state.tx.push({ id: 'b', date: '2026-08-01', merchant: 'משכורת', amount: 9000, kind: 'income', source: 'bank' });
   store.setMonthSalary('2026-08', 9400);
-  assert.equal(store.monthSalary('2026-08'), 9400); assert.equal(store.state.tx.filter(t => t.date === '2026-08-01').length, 2);
+  assert.equal(store.monthSalary('2026-08'), 9400); assert.equal(store.state.tx.find(t => t.id === 'b').ignored, true);
   store.setMonthSalary('2026-08', 0);
-  assert.equal(store.monthSalary('2026-08'), 9000, 'the bank row stays');
+  assert.equal(store.monthSalary('2026-08'), 9000, 'clearing the field brings the bank row back');
   // a typed salary is dated on the first day of the budget month, so it never slides into the month before
   assert.equal(store.state.tx.find(t => t.source === 'salary' && t.amount === 10100).date, '2026-11-01');
-  store.state.settings = store.normalizeSettings({ income: 10000, startDay: 10 });
+  store.state.settings = store.normalizeSettings({ smooth: false, income: 10000, startDay: 10 });
   store.setMonthSalary('2026-11', 8000);
   assert.equal(store.state.tx.find(t => t.source === 'salary' && t.amount === 8000).date, '2026-11-10');
   assert.equal(monthSummary(store.state.settings, store.state.tx, '2026-11', new Date(2026, 10, 20)).income, 8000);
@@ -796,7 +796,7 @@ console.log('v1.2 tests passed');
   const store = await import('../js/store.js');
   const { incomeOf } = await import('../js/calc.js');
   const inc = (date, amount, x = {}) => ({ id: 'i' + date + amount, date, amount, kind: 'income', ...x });
-  store.state.settings = store.normalizeSettings({ income: 10000 });
+  store.state.settings = store.normalizeSettings({ smooth: false, income: 10000 });
   store.state.tx = ['08', '09', '10'].map(m => inc(`2026-${m}-01`, 10000, { source: 'bank' }));
   store.setMonthSalary('2026-11', 4000);
   assert.deepEqual([incomeOf(store.state.settings, store.state.tx, '2026-11').income, incomeOf(store.state.settings, store.state.tx, '2026-11').source], [4000, 'actual'], 'a low typed salary is taken as it is');
@@ -817,7 +817,7 @@ console.log('v1.2 tests passed');
   const store = await import('../js/store.js');
   const { monthSummary } = await import('../js/calc.js');
   const { parseStatement } = await import('../js/paste.js');
-  store.state.settings = store.normalizeSettings({ income: 10000, fixed: [{ id: 'f', name: 'דירה', amount: 3000 }] });
+  store.state.settings = store.normalizeSettings({ smooth: false, income: 10000, fixed: [{ id: 'f', name: 'דירה', amount: 3000 }] });
   const ex = (date, amount, x = {}) => ({ id: 'e' + date + amount, date, merchant: 'x', amount, kind: 'expense', ...x });
   store.state.tx = [ex('2026-09-12', 400), ex('2026-10-03', 250), ex('2026-10-28', 90), ex('2026-11-02', 610), ex('2026-11-05', 3000, { fixedId: 'f' })];
   const spentOf = () => ['2026-09', '2026-10', '2026-11'].map(k => monthSummary(store.state.settings, store.state.tx, k, new Date(2026, 10, 20)).spent);
@@ -837,4 +837,62 @@ console.log('v1.2 tests passed');
   assert.equal(parseStatement('ארומה\n28.11\n₪30.00', today).rows[0].date, '2026-11-28');
   assert.equal(parseStatement('ארומה\n02.12\n₪30.00', today).rows[0].date, '2025-12-02', 'December, read in November = last year');
   console.log('v3.10 month placement tests passed');
+}
+
+
+// v3.11 - typing a salary corrects the month, also when a slip or the bank already gave one (lower or higher)
+{
+  const store = await import('../js/store.js');
+  const { incomeOf } = await import('../js/calc.js');
+  store.state.settings = store.normalizeSettings({ smooth: false, income: 12000 });
+  store.state.tx = [
+    { id: 'p1', date: '2026-10-01', merchant: 'משכורת', amount: 12000, kind: 'income', source: 'payslip' },
+    { id: 'b1', date: '2026-10-29', merchant: 'משכורת חברה', amount: 11800, kind: 'income', source: 'bank' },
+  ];
+  const S = () => store.state.settings, T = () => store.state.tx;
+  store.setMonthSalary('2026-10', 11350);
+  assert.equal(store.monthSalary('2026-10'), 11350, 'lower than the slip'); assert.equal(incomeOf(S(), T(), '2026-10').income, 11350);
+  store.setMonthSalary('2026-11', 10900);
+  assert.equal(incomeOf(S(), T(), '2026-11').income, 10900, 'lower than an early bank salary');
+  store.setMonthSalary('2026-11', 12600);
+  assert.equal(incomeOf(S(), T(), '2026-11').income, 12600, 'and higher');
+  assert.equal(T().filter(t => t.source === 'salary').length, 2, 'one typed row per month');
+  assert.equal(T().length, 4, 'nothing is deleted');
+  store.setMonthSalary('2026-10', 0);
+  assert.equal(incomeOf(S(), T(), '2026-10').income, 12000, 'clearing brings the slip back');
+  console.log('v3.11 salary correction tests passed');
+}
+
+
+// v3.11 - a changing salary: every month plans with a cautious BASE; a higher salary fills a CUSHION, a lower one takes from it
+{
+  const { incomeOf, monthSummary } = await import('../js/calc.js');
+  const { normalizeSettings } = await import('../js/store.js');
+  const S = { income: 10000, startDay: 1, savings: { mode: 'fixed', value: 0 }, fixed: [], categories: [], smooth: true, baseIncome: 10000 };
+  const sal = (date, amount) => ({ id: 's' + date, date, amount, kind: 'income', source: 'bank', merchant: 'משכורת' });
+  // Sep 11,000 (+1,000 to the cushion), Oct 10,500 (+500), Nov 9,000 (-1,000 from the cushion)
+  const T = [sal('2026-09-01', 11000), sal('2026-10-01', 10500), sal('2026-11-01', 9000)];
+  let r = incomeOf(S, T, '2026-09'); assert.deepEqual([r.income, r.cushion], [10000, 1000], 'a higher salary: the month plans with the base, the extra is set aside');
+  r = incomeOf(S, T, '2026-10'); assert.deepEqual([r.income, r.cushion], [10000, 1500]);
+  r = incomeOf(S, T, '2026-11'); assert.deepEqual([r.income, r.cushion], [10000, 500], 'a lower salary: the gap comes from the cushion');
+  // December's salary has not arrived yet: the month still plans with the base (no waiting, no surprise)
+  r = incomeOf(S, T, '2026-12'); assert.deepEqual([r.income, r.source, r.cushion], [10000, 'estimate', 500]);
+  // a low salary with too little in the cushion: the month gets what there is
+  r = incomeOf(S, [...T, sal('2026-12-01', 8000)], '2026-12'); assert.deepEqual([r.income, r.cushion], [8500, 0]);
+  // the cushion holds up to one base salary; beyond that the extra is the month's to spend
+  const rich = [sal('2026-08-01', 16000), sal('2026-09-01', 16000), sal('2026-10-01', 16000)];
+  r = incomeOf(S, rich, '2026-09'); assert.deepEqual([r.income, r.cushion], [12000, 10000], 'the cushion is full: the rest is spendable');
+  // small extra income is still added on top
+  r = incomeOf(S, [...T, { id: 'x', date: '2026-11-12', amount: 300, kind: 'income', merchant: 'ביט' }], '2026-11'); assert.equal(r.income, 10300);
+  // no base typed: the base is the lowest salary of the last 3 months
+  const auto = { ...S, baseIncome: 0 };
+  assert.equal(incomeOf(auto, T, '2026-12').base, 9000);
+  // spending is never touched by any of this
+  const withSpend = [...T, { id: 'e', date: '2026-11-05', amount: 700, kind: 'expense', merchant: 'x' }];
+  assert.equal(monthSummary(S, withSpend, '2026-11', new Date(2026, 10, 20)).spent, 700);
+  // the setting: on by default in the app; off keeps the old rule (each month = its own salary)
+  assert.equal(normalizeSettings({}).smooth, true); assert.equal(normalizeSettings({ smooth: false }).smooth, false);
+  assert.equal(normalizeSettings({ baseIncome: '9500' }).baseIncome, 9500);
+  assert.equal(incomeOf({ ...S, smooth: false }, T, '2026-09').income, 11000);
+  console.log('v3.11 base and cushion tests passed');
 }

@@ -11,10 +11,11 @@ const nowKey = () => budgetKeyOf(isoOf(new Date()), state.settings.startDay);
 function summaryHTML() {
   const C = monthSummary(state.settings, state.tx, nowKey());
   return `<div class="sumgrid">
-      <div class="stat"><span>${C.incomeSource === 'actual' ? 'המשכורת שנכנסה החודש' : C.incomeSource === 'estimate' ? 'משכורת משוערת' : 'הכנסה'}</span><b>${money(C.income)}</b></div>
+      <div class="stat"><span>${C.incomeBase ? 'משכורת לתכנון' : C.incomeSource === 'actual' ? 'המשכורת שנכנסה החודש' : C.incomeSource === 'estimate' ? 'משכורת משוערת' : 'הכנסה'}</span><b>${money(C.income)}</b></div>
       <div class="stat"><span>קבועות</span><b>${money(C.fixedTotal)}</b></div>
       <div class="stat"><span>חיסכון</span><b>${money(C.savings)}</b></div>
       <div class="stat hl"><span>פנוי להוצאות</span><b>${money(C.available)}</b></div></div>
+    ${C.incomeBase ? `<div class="unalloc ok">${ic('coins')} בכרית ${money(C.cushion || 0)}<span class="muted"> · עד ${money(C.incomeBase)}</span></div>` : ''}
     ${!C.income ? `<div class="unalloc">${ic('info')} חסרה משכורת</div>`
       : C.available <= 0 ? `<div class="unalloc bad">ההוצאות הקבועות והחיסכון גבוהים מההכנסה. אין סכום פנוי להוצאות.</div>` : ''}`;
 }
@@ -40,6 +41,7 @@ export function render(el) {
   <section class="card"><div class="card-h"><h2>${ic('hand-coins')} הכנסה</h2></div>
     <div class="row2">
       <div class="field"><label for="bd-inc">משכורת רגילה (נטו)</label><input id="bd-inc" type="number" inputmode="decimal" value="${S.income || ''}" placeholder="למשל 12000"></div>
+      <div class="field"><label for="bd-base">בסיס לתכנון</label><input id="bd-base" type="number" inputmode="decimal" value="${S.baseIncome || ''}" placeholder="${(() => { const b = monthSummary({ ...S, baseIncome: 0 }, state.tx, nowKey()).incomeBase; return b ? 'אוטומטי ' + fmt0(b) : 'אוטומטי'; })()}"></div>
       <div class="field"><label for="bd-sd">חודש התקציב מתחיל ב-</label><select id="bd-sd">${Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}" ${S.startDay === i + 1 ? 'selected' : ''}>${i + 1} לחודש</option>`).join('')}</select></div>
       <div class="field" style="grid-column:1/-1"><label for="bd-bc">קנייה באשראי נספרת</label><select id="bd-bc">
         <option value="0" ${S.byCharge ? '' : 'selected'}>בחודש שבו קניתי</option>
@@ -48,8 +50,8 @@ export function render(el) {
     <div id="bd-sum">${summaryHTML()}</div></section>
 
   <section class="card"><div class="card-h"><h2>${ic('calendar')} משכורת לפי חודש</h2></div>
-    <div class="sal-list">${Array.from({ length: 7 }, (_, i) => shiftKey(nowKey(), -i)).map(k => { const v = monthSalary(k); return `<div class="sal-row">
-      <label for="sal-${k}">${monthName(k)}</label>
+    <div class="sal-list">${Array.from({ length: 12 }, (_, i) => shiftKey(nowKey(), -i)).map(k => { const v = monthSalary(k), w = shiftKey(k, -1); return `<div class="sal-row">
+      <label for="sal-${k}">${monthName(w)}<small class="muted">משכורת ל${monthName(k).split(" ")[0]}</small></label>
       <div class="money-in xs"><span>₪</span><input id="sal-${k}" data-sal="${k}" type="text" inputmode="numeric" value="${v ? fmt0(v) : ''}" placeholder="—"></div></div>`; }).join('')}</div></section>
 
   <section class="card"><div class="card-h"><h2>${ic('lock')} הוצאות קבועות</h2></div>
@@ -107,11 +109,12 @@ function wire(el) {
       const k = i.dataset.sal, v = num(i.value);
       const { fromOther } = setMonthSalary(k, v);
       changed('settings');
-      const m = monthName(k).split(' ')[0];
-      toast(v && fromOther > v ? `ב${m} כבר יש משכורת של ${money(fromOther).replace(/<[^>]+>/g, '')} (מהבנק או מתלוש). אפשר לשנות אותה בתנועות.` : `${m}: נשמר`);
+      const m = monthName(shiftKey(k, -1)).split(' ')[0]; // shown by work month
+      toast(`${m}: ${v ? money(v).replace(/<[^>]+>/g, '') : 'לפי מה שנכנס'}`);
       const now = monthSalary(k); i.value = now ? fmt0(now) : '';
     };
   });
+  $('#bd-base', el).oninput = e => { S.baseIncome = Math.max(0, num(e.target.value)); save(); };
   $('#bd-inc', el).oninput = e => { S.income = Math.max(0, num(e.target.value)); save(); };
   $('#bd-bc', el).onchange = e => { S.byCharge = e.target.value === '1'; persist(); changed('month'); toast(S.byCharge ? 'מעכשיו קנייה באשראי נספרת בחודש שבו הכסף יורד מהחשבון.' : 'מעכשיו קנייה נספרת בחודש שבו קנית.'); };
   $('#bd-sd', el).onchange = e => { S.startDay = +e.target.value; state.ui.curKey = budgetKeyOf(isoOf(new Date()), S.startDay); persist(); changed('month'); };

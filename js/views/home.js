@@ -197,7 +197,7 @@ function openWhy(B, C) {
       ${B.spentToday ? row('הוצאת היום', '-' + money(B.spentToday, 'auto'), 'minus') : ''}${B.lockedToday ? row('העברת לחיסכון', '-' + money(B.lockedToday), 'minus') : ''}
       ${row(B.balance >= 0 ? 'אפשר להוציא היום' : 'עברת היום ב-', money(Math.abs(B.balance)), 'total')}</div>
     <p class="why-note good">${ic('coins')}מה שלא יוצא היום עובר למחר.</p>
-    <p class="why-note soft">${ic('hand-coins')}לפי ${C.incomeSource === 'actual' ? 'המשכורת שנכנסה' : C.incomeSource === 'estimate' ? 'משכורת משוערת' : 'המשכורת הרגילה'}: ${money(C.income)}</p>
+    <p class="why-note soft">${ic('hand-coins')}${C.incomeBase ? `משכורת לתכנון ${money(C.income)} · בכרית ${money(C.cushion || 0)}` : `לפי ${C.incomeSource === 'actual' ? 'המשכורת שנכנסה' : C.incomeSource === 'estimate' ? 'משכורת משוערת' : 'המשכורת הרגילה'}: ${money(C.income)}`}</p>
     ${C.untracked > 0 ? `<p class="why-note soft">${ic('calendar')}החודש הראשון נספר מהיום שבו התחלת לרשום.</p>` : ''}
     ${B.daily < B.base - 0.5 ? `<p class="why-note">${ic('info')}הוצאת יותר ממה שחסכת, אז היומי ירד מ-${money(B.base)} ל-${money(B.daily)} עד סוף החודש.</p>` : ''}
     <div class="bk-days">${days.map((d, i) => {
@@ -293,14 +293,14 @@ const monthLabel = k => `${MONTHS[+k.slice(5) - 1]} ${k.slice(0, 4)}`;
 /** The salary of one month, typed in one field. Replaces what was typed before for that month. */
 function openSalary(key) {
   const cur = monthSalary(key);
-  openSheet(`משכורת ${monthLabel(key)}`, `<div class="money-in"><span>₪</span><input id="sal-in" type="text" inputmode="numeric" value="${cur ? fmt0(cur) : ''}" aria-label="המשכורת של החודש, נטו" placeholder="${fmt0(state.settings.income || 0)}"></div>
+  openSheet(`משכורת ${monthLabel(shiftKey(key, -1)).split(' ')[0]} · ל${monthLabel(key).split(' ')[0]}`, `<div class="money-in"><span>₪</span><input id="sal-in" type="text" inputmode="numeric" value="${cur ? fmt0(cur) : ''}" aria-label="המשכורת של החודש, נטו" placeholder="${fmt0(state.settings.income || 0)}"></div>
     <button class="btn primary wide" id="sal-ok" type="button">${ic('check')}שמירה</button>`, (sh, close) => {
     const inp = $('#sal-in', sh); setTimeout(() => inp.focus(), 250);
     inp.oninput = () => { const d = inp.value.replace(/[^\d]/g, ''); inp.value = d ? Number(d).toLocaleString('en-US') : ''; };
     const ok = () => {
       const v = Math.round(parseFloat(inp.value.replace(/[^\d.]/g, '')));
       if (!(v > 0)) { inp.classList.remove('shake'); void inp.offsetWidth; inp.classList.add('shake'); inp.focus(); return; }
-      setMonthSalary(key, v); close(); changed('settings'); toast(`משכורת ${monthLabel(key).split(' ')[0]}: ${money(v).replace(/<[^>]+>/g, '')}`);
+      setMonthSalary(key, v); close(); changed('settings'); toast(`משכורת ${monthLabel(shiftKey(key, -1)).split(' ')[0]}: ${money(v).replace(/<[^>]+>/g, '')}`);
     };
     $('#sal-ok', sh).onclick = ok; inp.onkeydown = e => { if (e.key === 'Enter') ok(); };
   });
@@ -350,7 +350,7 @@ function nextStep(S, C, key, B) {
   const newUser = !state.tx.some(t => t.date && t.date < isoOf(C.start)); // first month: no reminders yet
   // a past month without its salary: one tap to type it (every month can have a different salary)
   if (!C.isCurrent && C.elapsed > 0 && !hasSlip && C.inPeriod.length && key >= shiftKey(budgetKeyOf(isoOf(new Date()), S.startDay || 1), -2))
-    return `<section class="card next slip"><div class="nx-h"><span class="nx-ic">${ic('hand-coins')}</span><b>מה הייתה המשכורת ב${monthLabel(key).split(' ')[0]}?</b></div>
+    return `<section class="card next slip"><div class="nx-h"><span class="nx-ic">${ic('hand-coins')}</span><b>חסרה המשכורת של ${monthLabel(shiftKey(key, -1)).split(' ')[0]}</b></div>
       <div class="btn-row"><button class="btn small gold" type="button" data-salary="${key}">${ic('pencil')}הזנת משכורת</button></div></section>`;
   if (C.isCurrent && !hasSlip && !newUser && new Date().getDate() >= 5)
     return `<section class="card next slip"><div class="nx-h"><span class="nx-ic">${ic('hand-coins')}</span><b>נכנסה המשכורת?</b></div><div class="btn-row"><button class="btn small gold" type="button" data-salary="${key}">${ic('pencil')}הזנה</button><a class="btn small" href="#add" data-go="payslip">${ic('scan')}תלוש</a></div></section>`;

@@ -846,3 +846,8 @@ input[type=range]:focus-visible { box-shadow: 0 0 0 3px rgba(0, 119, 182, .35); 
   .top, .month, .top .icon-btn, .tabs, .savebar { background: rgba(255, 255, 255, .97); }
   .toast { background: rgba(28, 33, 46, .97); }
 }
+
+.sal-row label small { display: block; font-weight: 500; font-size: .8rem; }
+
+.sal-row label { white-space: nowrap; }
+@media (max-width: 360px) { .money-in.xs { max-width: 124px; } }

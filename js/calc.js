@@ -64,7 +64,38 @@ export function salaryRows(settings, allTx, key) {
   const recurs = a => a >= 1500 && pastAll.filter(l => l.some(t => Math.abs(t.amount - a) <= a * 0.15)).length >= 2;
   return incomeIn(key).filter(t => isSalary(t, settings) || recurs(Number(t.amount)));
 }
+/**
+ * A changing salary, the calm way (on when settings.smooth): every month plans with a cautious BASE salary
+ * (typed in the budget screen, or the lowest of the last 3 salaries). A salary higher than the base fills a CUSHION
+ * (up to one base salary; beyond that the extra is the month's to spend). A lower salary takes the gap from the cushion,
+ * and only an empty cushion makes the month smaller. Spending is never touched. Returns incomeRaw's fields plus
+ * { base, cushion } - cushion = what is in it after this month.
+ */
 export function incomeOf(settings, allTx, key) {
+  const parts = {}, raw = incomeRaw(settings, allTx, key, parts);
+  if (!settings.smooth) return raw;
+  const salIn = k => sum(salaryRows(settings, allTx, k));
+  const baseOf = k => {
+    if (Number(settings.baseIncome) > 0) return Number(settings.baseIncome);
+    const past = [1, 2, 3].map(n => salIn(shiftKey(k, -n))).filter(v => v > 0);
+    return past.length ? Math.min(...past) : (Number(settings.income) || 0);
+  };
+  // the cushion as it stood when this month began: every earlier month with a salary added or took from it
+  let c = 0;
+  for (let n = 24; n >= 1; n--) {
+    const k = shiftKey(key, -n), a = salIn(k); if (!(a > 0)) continue;
+    const b = baseOf(k);
+    if (a >= b) c = Math.min(b, c + a - b); else c -= Math.min(c, b - a);
+  }
+  const b = baseOf(key), other = parts.other || 0;
+  if (!(b > 0)) return { ...raw, base: 0, cushion: c };
+  if (raw.source !== 'actual') return { ...raw, income: b + other, base: b, cushion: c }; // not here yet: plan with the base
+  const a = parts.got;
+  if (a >= b) { const room = Math.max(0, b - c), keep = Math.min(a - b, room); return { ...raw, income: b + (a - b - keep) + other, base: b, cushion: c + keep }; }
+  const take = Math.min(c, b - a);
+  return { ...raw, income: a + take + other, base: b, cushion: c - take };
+}
+function incomeRaw(settings, allTx, key, parts = null) {
   const incomeIn = k => allTx.filter(t => t.kind === 'income' && !t.ignored && t.date && txKey(t, settings) === k);
   // a "salary" is salary-size, or an income of 1500+ that comes back (about the same amount) in 2 of the last 3 months:
   // the salary of a second earner. A one-off transfer is neither, so it is simply added on top.
@@ -82,6 +113,7 @@ export function incomeOf(settings, allTx, key) {
   const arrived = past.length
     ? typed || (salNow.length >= count && got >= estimate * 0.5) || got >= estimate || (slip && count <= 1)
     : typed || slip || (planned > 0 ? got >= planned * 0.5 : got > 0);
+  if (parts) { parts.got = got; parts.other = other; }
   if (arrived) return { income: got + other, source: 'actual', estimate };
   // still waiting: the cautious estimate (a salary that already came is part of it), plus any small extra income
   return { income: Math.max(estimate, got) + other, source: past.length ? 'estimate' : 'planned', estimate };
@@ -194,7 +226,7 @@ function computeMonth(settings, allTx, key, today) {
   const refunded = sum(back.filter(t => t.amount > 0));
 
   return {
-    key, inPeriod, variable, plannedIncome, actualIncome, income, incomeSource: inc.source, incomeEstimate: inc.estimate, fixedTotal, savings, available, spent, remaining, locked, locks,
+    key, inPeriod, variable, plannedIncome, actualIncome, income, incomeSource: inc.source, incomeEstimate: inc.estimate, incomeBase: inc.base, cushion: inc.cushion, fixedTotal, savings, available, spent, remaining, locked, locks,
     start, end, total, elapsed, daysLeft, skipDays, tailFrom, tailDays, gapDays, untracked, daily, weekly, expectedByNow, status, isCurrent, projectedEnd,
     byCat, fixedSeen, refunded, refundCount: back.length,
   };
