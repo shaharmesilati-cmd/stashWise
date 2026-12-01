@@ -851,3 +851,20 @@ input[type=range]:focus-visible { box-shadow: 0 0 0 3px rgba(0, 119, 182, .35); 
 
 .sal-row label { white-space: nowrap; }
 @media (max-width: 360px) { .money-in.xs { max-width: 124px; } }
+
+/* v3.12 - the month at a glance */
+.mstrip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; background: #fff; border-radius: var(--r); box-shadow: var(--shadow); padding: 10px 6px; margin: 0 0 14px; }
+.ms-cell { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 2px; border: 0; background: none; text-align: center; min-width: 0; border-radius: 12px; }
+.ms-cell small { color: var(--muted); font-size: .72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.ms-cell em { font-style: normal; font-size: .64rem; color: #8A5A00; background: var(--yellow-soft); border-radius: 6px; padding: 0 5px; }
+.ms-cell b { font-size: .95rem; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: clip; }
+button.ms-cell { cursor: pointer; } button.ms-cell small { color: #006AA3; }
+.ms-cell.left b { color: #0E6F50; } .ms-cell.over b { color: #A94512; }
+@media (max-width: 360px) { .ms-cell b { font-size: .86rem; } .ms-cell small { font-size: .66rem; } }
+
+/* v3.12 - the header never pushes the page sideways: with the "back to today" button the brand keeps only its logo */
+.top { min-width: 0; } .month { min-width: 0; }
+.top:has(#m-today:not([hidden])) .brand > span:not(.logo) { display: none; }
+@media (max-width: 350px) { .brand > span:not(.logo) { display: none; } }
+.tabs { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 340px) { .tabs a { font-size: .68rem; } }

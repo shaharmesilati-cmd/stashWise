@@ -121,9 +121,9 @@ function incomeRaw(settings, allTx, key, parts = null) {
 
 /** The day a payment of an installment purchase is charged: payment k of n comes k-1 months after the purchase. */
 export function installmentDate(date, installment, chargeDate) {
-  if (chargeDate) return chargeDate;
   const k = parseInt(String(installment || '').split('/')[0], 10);
-  if (!date || !(k > 1)) return date;
+  if (!date || !(k > 1)) return date; // a normal purchase keeps the day it was bought (the charge date is kept apart)
+  if (chargeDate) return chargeDate;
   const [y, m, d] = date.split('-').map(Number);
   const last = new Date(y, m - 1 + k, 0).getDate(); // last day of the target month
   return isoOf(new Date(y, m - 1 + k - 1, Math.min(d, last)));

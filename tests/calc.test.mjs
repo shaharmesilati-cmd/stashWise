@@ -640,6 +640,8 @@ console.log('v1.2 tests passed');
   assert.equal(installmentDate('2026-08-31', '2/3'), '2026-09-30', 'the 31st becomes the last day of a short month');
   assert.equal(installmentDate('2026-09-10', '1/3'), '2026-09-10');
   assert.equal(installmentDate('2026-09-10', '3/3', '2026-11-02'), '2026-11-02', 'a known charge date wins');
+  assert.equal(installmentDate('2026-10-02', null, '2026-11-02'), '2026-10-02', 'a normal purchase keeps its own date even when the charge date is known');
+  assert.equal(installmentDate('2026-10-02', '1/3', '2026-11-02'), '2026-10-02');
   // same point last month: 15 days against 15 days
   const oct = []; for (let d = 1; d <= 31; d++) oct.push({ date: `2026-10-${String(d).padStart(2, '0')}`, merchant: 'm', amount: 100, kind: 'expense', category: 'food' });
   const cb = catBreakdown(base, [...oct, { date: '2026-11-02', merchant: 'm', amount: 50, kind: 'expense', category: 'food' }], '2026-11', new Date(2026, 10, 15, 10));
@@ -895,4 +897,51 @@ console.log('v1.2 tests passed');
   assert.equal(normalizeSettings({ baseIncome: '9500' }).baseIncome, 9500);
   assert.equal(incomeOf({ ...S, smooth: false }, T, '2026-09').income, 11000);
   console.log('v3.11 base and cushion tests passed');
+}
+
+// v3.12 - the Isracard monthly PDF is read by its own table layout (not by the screenshot reader)
+{
+  const { parseIsracardStatement, isIsracardStatement, branchCategory } = await import('../js/isracard.js');
+  const text = [
+    'לוגו קבוצת ישראכרט . טלפון 6272 *',
+    'פרוט פעולותיך לתאריך: 02/11/26',
+    'סוג כרטיס: פלטינה מאסטרקארד | כרטיס שמסתיים בספרות: 1234 | מספר חשבון לחיוב במטבע ישראלי:',
+    '12-345-6789012/100',
+    'רכישות בחו"ל',
+    'תאריך שם בית העסק סכום מקורי סכום ב-$ תאריך המרה שער סכום עמלה סכום החיוב',
+    '02/10/26 ל HTTPS://WWW.TICKET € 02/10/26 3.4419 2.07 84.68',
+    'TRENTO',
+    '**פ . עמלה: %עמלה: 2.500 I עמלה ברוטו: 2.07 ₪ I %הנחה : 0.00 I סך הנחה : 0.00 ₪',
+    '02/10/26 א PAYPAL *SHOPNAME ₪ 36.16',
+    'סה"כ עמלות : 119.26 ₪ . מע"מ בשיעור 0% : 0 ₪ . סה"כ כולל מע"מ 119.26 ₪ .',
+    'עמוד 2 מתוך 4',
+    'עסקות שחויבו / זוכו - בארץ',
+    'תאריך כרטיס שם בית עסק ענף סכום סכום פירוט נוסף',
+    '02/10/26 תש . נייד טיב טעם ארלוזרוב ת"א מכולת/סופר 52.43 52.43',
+    '03/10/26 תש . נייד מתחת לעץ בעמ שונות 15.00 -15.00 זיכוי',
+    '04/10/26 לא הוצג WOLT מסעדות/קפה 72.87 72.87',
+    '07/10/26 לא הוצג עירית חיפה תש\' רשויות 100.00 100.00',
+    '21/10/26 תש . נייד מרחבים טל בע"מ שירותי רכב 100.00 100.00',
+    '22/10/26 תש . נייד איקאה נתניה ריהוט 1,200.00 400.00 תשלום 1 מתוך 3',
+    '02/11/26 4,925.43',
+    'דמי כרטיס /הנפקה 16.86 ₪',
+    '19.90 סה"כ כולל מע"מ',
+    'סה"כ חיוב לתאריך 02/11/26 4,925.43',
+    'לשלם מהטלפון הנייד זה בטוח, מהיר ונוח וגם בלי קוד סודי .',
+  ].join('\n');
+  assert.equal(isIsracardStatement(text), true);
+  const { rows, chargeDate } = parseIsracardStatement(text);
+  assert.equal(chargeDate, '2026-11-02');
+  assert.equal(parseIsracardStatement(text).statementTotal, 4925.43, 'the total the statement prints');
+  const sig = rows.map(r => `${r.date}|${r.merchant}|${r.amount}|${r.foreign ? 'fx' : ''}|${r.installment || ''}`);
+  assert.deepEqual(sig, [
+    '2026-10-02|HTTPS://WWW.TICKET|84.68|fx|', '2026-10-02|PAYPAL *SHOPNAME|36.16|fx|',
+    '2026-10-02|טיב טעם ארלוזרוב ת"א|52.43||', '2026-10-03|מתחת לעץ בעמ|-15||', '2026-10-04|WOLT|72.87||',
+    '2026-10-07|עירית חיפה תש\'|100||', '2026-10-21|מרחבים טל בע"מ|100||', '2026-10-22|איקאה נתניה|400||1/3',
+    '2026-11-02|דמי כרטיס|19.9||',
+  ], 'every purchase once, the charge amount, no fee lines, no totals, no "תש . נייד" in names');
+  assert.ok(rows.every(r => r.card === '1234'), 'the card of the statement');
+  assert.ok(!JSON.stringify(rows).includes('6789012'), 'no account number');
+  assert.equal(branchCategory('מכולת/סופר'), 'super'); assert.equal(branchCategory('מסעדות/קפה'), 'food'); assert.equal(branchCategory('שונות'), null);
+  console.log('v3.12 Isracard statement tests passed');
 }

@@ -3,6 +3,7 @@ import { normMerchant, budgetKeyOf, txKey, installmentDate, isSalary, periodOf, 
 import { $, $$, esc, ic, money, num, uid, toast, shortDate, monthName } from '../util.js';
 import { readWorkbook, extractRows, rowsToTx } from '../importers.js';
 import { parseStatement, placeOf } from '../paste.js';
+import { isIsracardStatement, parseIsracardStatement, branchCategory } from '../isracard.js';
 import { readImage, stopOcr } from '../ocr.js';
 import { markDuplicates, isPlaceholder, samePurchase } from '../dedupe.js';
 import { parsePayslip, paidOn } from '../payslip.js';
@@ -287,7 +288,7 @@ async function parseOneFile(file, onStatus) {
   if (pdf) {
     const { readPdf } = await import('../pdf.js');
     const r = await readPdf(file, onStatus);
-    const res = parseStatement(r.text, new Date(), fallbackDate()); r.text = '';
+    const res = readStatementText(r.text); r.text = '';
     rows = res.rows; bank = r.bank; removed = res.removed; pages = r.pages; scanned = r.scanned;
   } else {
     const sheets = await readWorkbook(file);
@@ -343,12 +344,25 @@ async function readPdfFile(el, file) {
   } catch (e) { console.error('pdf', e && (e.stack || e.message || e)); err = e && e.name === 'PasswordException' ? 'הקובץ נעול. צריך עותק בלי סיסמה.' : 'ה-PDF לא נקרא. אפשר לנסות אקסל מאותו אתר.'; }
   busy = null; file = null;
   if (err) { mode = null; render(el); $('#add-status', el).innerHTML = `<div class="notice bad">${ic('warning')}<span>${esc(err)}</span></div>`; return; }
-  const res = parseStatement(r.text, new Date(), fallbackDate()); r.text = '';
+  const res = readStatementText(r.text); r.text = '';
   if (!res.rows.length) { mode = null; render(el); $('#add-status', el).innerHTML = `<div class="notice bad">${ic('warning')}<span>לא נמצאו קניות ב-PDF.</span></div>`; return; }
   review0card = null;
   buildReview([res.rows], r.bank ? 'bank' : 'pdf');
-  review.removed = res.removed; review.pdf = { pages: r.pages, scanned: r.scanned };
+  review.removed = res.removed; review.pdf = { pages: r.pages, scanned: r.scanned }; review.check = lastCheck;
   mode = 'review'; render(el);
+}
+
+/** Text of a PDF -> purchases. The Isracard monthly statement has its own exact reader (and its printed total to check against). */
+let lastCheck = null;
+function readStatementText(text) {
+  if (isIsracardStatement(text)) {
+    const r = parseIsracardStatement(text);
+    const sum = Math.round(r.rows.reduce((a, x) => a + x.amount, 0) * 100) / 100;
+    lastCheck = r.statementTotal != null ? { sum, total: r.statementTotal } : null;
+    return r;
+  }
+  lastCheck = null;
+  return parseStatement(text, new Date(), fallbackDate());
 }
 
 /* ---------------- paste ---------------- */
@@ -386,7 +400,7 @@ function toRow(x, source) {
   if (!x.suspect && (Math.abs(Number(x.amount)) > 100000 || far(x.date))) x.suspect = 'range'; // ₪9,999,999 or a 2099 date: check first
   const cls = isPlaceholder(merchant) ? { cat: 'other', conf: 0, why: 'pending' } : classify(merchant, { rules: S.rules, ids, cats: S.categories, history: HIST || (HIST = historyOf(state.tx)) });
   return { id: uid(), src: x.src || null, card: bankRow ? null : /^\d{4}$/.test(x.card || '') ? x.card : (review0card || null), date: installmentDate(x.date, x.installment, x.chargeDate), time: x.time || null, merchant, place: x.place || placeOf(merchant), amount: x.amount, kind,
-    category: cls.conf >= AUTO ? cls.cat : 'other', auto: cls.conf >= AUTO && cls.why !== 'rule' ? cls.why : null, installment: x.installment || null, foreign: !!x.foreign,
+    category: cls.conf >= AUTO ? cls.cat : (branchCategory(x.branch) && ids.has(branchCategory(x.branch)) ? branchCategory(x.branch) : 'other'), auto: cls.conf >= AUTO && cls.why !== 'rule' ? cls.why : (cls.conf < AUTO && branchCategory(x.branch) ? 'branch' : null), installment: x.installment || null, foreign: !!x.foreign,
     note: cleanField(x.note, 120), fixedId: fx ? fx.id : null, on: !x.suspect && !(x.dateGuessed && !/[\u0590-\u05FF]{2}/.test(merchant)), suspect: x.suspect ? (x.suspect === 'range' ? 'range' : 'date') : null, dup: null, guessed: !!x.dateGuessed, dateGuessed: !!x.dateGuessed, origDate: x.date, chargeDate: x.chargeDate || null, pending: isPlaceholder(merchant) };
 }
 let HIST = null;
@@ -430,6 +444,7 @@ function renderReview(el) {
       <div class="rv-stats">
         ${R.length - dups ? `<span class="chip good">${ic('check')}${R.length - dups} חדשות</span>` : `<span class="chip">אין עסקאות חדשות</span>`}
         ${dups ? `<span class="chip warn">${ic('copy')}${dups === 1 ? 'כפילות אחת סוננה' : `${dups} כפילויות סוננו`}</span>` : ''}
+        ${review.check ? (Math.abs(review.check.sum - review.check.total) < 0.05 ? `<span class="chip good">${ic('check')}תואם לסכום בדוח</span>` : `<span class="chip warn">${ic('warning')}בדוח ${money(review.check.total)}, נקרא ${money(review.check.sum)}</span>`) : ''}
         ${review.removed ? `<span class="chip lilac">${ic('shield')}${review.removed} פרטים רגישים נמחקו</span>` : ''}
         ${review.failed ? `<span class="chip">${review.failed} צילומים לא נקראו</span>` : ''}
         ${review.skipped ? `<span class="chip">${review.skipped} שורות לא נקלטו</span>` : ''}

@@ -54,6 +54,7 @@ export function render(el) {
         : over ? `<span class="hp">${ic('sun')}מחר ${money(B.tomorrow ?? 0)}</span>`
         : `<span class="hp">${money(B.daily)} היום</span>${B.saved >= 1 ? `<span class="hp-plus">+</span><span class="hp gold">${money(B.saved)} שחסכת</span>` : ''}${B.spentToday > 0 ? `<span class="hp-plus">−</span><span class="hp">${money(B.spentToday)} יצאו</span>` : ''}${(B.lockUsedToday || 0) >= 1 ? `<span class="hp-plus">−</span><span class="hp">${money(B.lockUsedToday)} לחיסכון</span>` : ''}`}</div>
     </section>`);
+    parts.push(monthStrip(C, key));
     if (state.tx.length) parts.push(nextStep(S, C, key, B)); // a brand-new user already has the two steps above
     // the month and the savings, side by side
     const pool = C.available - C.locked - C.untracked; // the month's spending money (without what went to savings)
@@ -73,8 +74,8 @@ export function render(el) {
     const left = C.available > 0 ? (C.remaining < 0 ? Math.min(1, -C.remaining / C.available) : C.remaining / C.available) : 0;
     const label = C.remaining < 0 ? 'חרגת החודש ב-' : past ? 'נשאר בסוף החודש' : future ? 'אפשר להוציא החודש' : 'נשאר עד סוף החודש';
     parts.push(`<section class="hero2 ${C.status}"><div class="ring-wrap">${ringSvg(left)}
-      <span class="ring-in"><span class="h-lbl">${label}</span><b class="h-big${money(Math.abs(C.remaining)).length > 8 ? ' long' : ''}" data-count="${Math.round(Math.abs(C.remaining))}">${money(Math.abs(C.remaining))}</b></span></div>
-      <p class="h-sub">${C.remaining < 0 ? '' : `${C.total} ימים · תקציב ${money(C.available)}`}</p></section>`);
+      <span class="ring-in"><span class="h-lbl">${label}</span><b class="h-big${money(Math.abs(C.remaining)).length > 8 ? ' long' : ''}" data-count="${Math.round(Math.abs(C.remaining))}">${money(Math.abs(C.remaining))}</b></span></div></section>`);
+    parts.push(monthStrip(C, key));
   }
 
   // one next step (with today's money it already sits under the big number)
@@ -429,6 +430,20 @@ function wire(el, cats) {
   $('#analysis', el).onclick = openAnalysis;
 }
 
+/**
+ * The month at a glance: what came in (tap to set the salary), what is set aside (fixed + saving), what was spent, what is left.
+ * The four numbers add up: in - set aside - spent = left.
+ */
+function monthStrip(C, key) {
+  const aside = C.fixedTotal + C.savings + C.locked + C.untracked, over = C.remaining < 0;
+  const guess = C.incomeSource !== 'actual';
+  return `<section class="mstrip" aria-label="החודש במספרים">
+    <button type="button" class="ms-cell" data-salary="${key}"><small>נכנס</small><b class="num">${money(C.income)}</b>${guess ? '<em>משוער</em>' : ''}</button>
+    <div class="ms-cell"><small>קבוע+חיסכון</small><b class="num">${money(aside)}</b></div>
+    <div class="ms-cell"><small>הוצאות</small><b class="num">${money(C.spent)}</b></div>
+    <div class="ms-cell ${over ? 'over' : 'left'}"><small>${over ? 'חריגה' : 'נשאר'}</small><b class="num">${money(Math.abs(C.remaining))}</b></div>
+  </section>`;
+}
 /** Moves money to savings (a record only - the bank is not touched), then the coins fly into the jar. */
 function moveToSavings(amount, date = isoOf(new Date()), onUndo = null) {
   const S = state.settings; if (!(amount > 0)) return;
