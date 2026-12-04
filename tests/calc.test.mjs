@@ -945,3 +945,47 @@ console.log('v1.2 tests passed');
   assert.equal(branchCategory('מכולת/סופר'), 'super'); assert.equal(branchCategory('מסעדות/קפה'), 'food'); assert.equal(branchCategory('שונות'), null);
   console.log('v3.12 Isracard statement tests passed');
 }
+
+// v3.12.1: the "change code" screen counts wrong codes like the lock screen (it could be used to guess the code)
+{
+  const { afterTry } = await import('../js/vault.js');
+  const now = 1_000_000;
+  let m = { fails: 0, lockUntil: 0 };
+  for (let i = 1; i <= 4; i++) { m = afterTry(m, false, now); assert.equal(m.fails, i); assert.equal(m.lockUntil, 0, 'no wait before 5 wrong codes'); }
+  m = afterTry(m, false, now); assert.equal(m.lockUntil, now + 30000, '5th wrong code: wait 30 seconds');
+  m = afterTry(m, false, now); assert.equal(m.lockUntil, now + 60000, 'the wait doubles');
+  for (let i = 0; i < 20; i++) m = afterTry(m, false, now);
+  assert.equal(m.lockUntil, now + 3600000, 'never more than an hour');
+  m = afterTry({ ...m, salt: 'x' }, true, now); assert.equal(m.fails, 0); assert.equal(m.lockUntil, 0); assert.equal(m.salt, 'x', 'the rest of meta is kept');
+  const src = (await import('node:fs')).readFileSync(new URL('../js/vault.js', import.meta.url), 'utf8');
+  const cp = src.slice(src.indexOf('export async function changePass'), src.indexOf('export function lock()'));
+  assert.ok(cp.includes('tryCode('), 'changePass goes through the same brake as unlock');
+  console.log('v3.12.1 change-code brake tests passed');
+}
+
+// v3.13: Isracard app screenshots - the date sits UNDER the shop line, next to a label ("01.12.26 אתר חו"ל").
+// Texts below are the real on-device OCR output of the user's two screenshots (Dec 2026).
+{
+  const { parseStatement, repairDate } = await import('../js/paste.js');
+  const today = new Date('2026-12-03T12:00');
+  const shot2 = 'מבר דצמבר ינואר 27 פברואר Yn\nכרטיס 3315 FLYCARD\n833.39 חיוב קרוב ב-02.01\n,\nמתוך מסגרת של: 48,000\nיתרה פנויה: ו6.ו₪47,54\n...\nעסקאות למועד חיוב קרוב\nANTHROPIC 33.39\n01.12.26 אתר חו"ל\nחזרה למעלה 4\nרת א 1 וטיים 6\nהנתונים נכונים 7תאריך 03/ ולא סופיים';
+  const shot3 = 'Q\n3315 CARD FLY\nany | עסקאות למועד חיוב\nANTHROPIC 33.39\n0112.26 אתר חו"ל\nחזרה למעלה A\n4 כ ®';
+  for (const [name, text] of [['shot2', shot2], ['shot3', shot3]]) {
+    const rows = parseStatement(text, today).rows;
+    assert.equal(rows.length, 1, name + ': one purchase, no fake rows ("חיוב קרוב", "אתר חו"ל" 112.26)');
+    assert.deepEqual([rows[0].merchant, rows[0].amount, rows[0].date, rows[0].dateGuessed, rows[0].card], ['ANTHROPIC', 33.39, '2026-12-01', false, '3315'], name);
+    assert.equal(rows[0].suspect, false, name + ': nothing to check');
+  }
+  // the same layout with several purchases: each date goes to the purchase above it
+  const many = parseStatement('ארומה תל אביב ₪30.00\n28.11.26 תל אביב\nANTHROPIC ₪33.39\n01.12.26 אתר חו"ל\nשופרסל ₪120.50\n02.12.26 תשלום 1 מתוך 3', today).rows;
+  assert.deepEqual(many.map(r => [r.merchant, r.amount, r.date]), [['ארומה תל אביב', 30, '2026-11-28'], ['ANTHROPIC', 33.39, '2026-12-01'], ['שופרסל', 120.5, '2026-12-02']]);
+  assert.equal(many[2].installment, '1/3');
+  // the older layout (date line, then shop + amount) still works
+  const old = parseStatement('28.11.26\nארומה ₪30.00\n01.12.26\nקפה גרג ₪18.00', today).rows;
+  assert.deepEqual(old.map(r => [r.merchant, r.date]), [['ארומה', '2026-11-28'], ['קפה גרג', '2026-12-01']]);
+  // a dot-less date at the start of a line of words is repaired; a price after a name is not touched
+  assert.equal(repairDate('0112.26 אתר חו"ל', today), '01.12.26 אתר חו"ל');
+  assert.equal(repairDate('קפה 2411.26', today), 'קפה 2411.26');
+  assert.equal(repairDate('1530.00 ארומה ₪', today), '1530.00 ארומה ₪');
+  console.log('v3.13 Isracard app screenshot tests passed');
+}

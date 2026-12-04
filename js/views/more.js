@@ -7,7 +7,7 @@ import { findSavedDuplicates } from '../dedupe.js';
 import { money, shortDate } from '../util.js';
 import { install, lockNow, session, startAutoLock, stopAutoLock, restoreError, wipeAndReload } from '../app.js';
 
-const VERSION = '3.12.0';
+const VERSION = '3.13.0';
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent);
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
@@ -158,7 +158,7 @@ function changeCode() {
       const o = $('#cc-old', sh).value, a = $('#cc-n1', sh).value, b = $('#cc-n2', sh).value;
       if (a.length < 6) return toast('לפחות 6 תווים');
       if (a !== b) return toast('הקודים החדשים לא זהים');
-      try { await vault.changePass(o, a); close(); toast('הקוד הוחלף'); } catch { toast('הקוד הנוכחי שגוי'); }
+      try { await vault.changePass(o, a); close(); toast('הקוד הוחלף'); } catch (e) { toast(e && e.code === 'wait' ? `יותר מדי ניסיונות. אפשר לנסות שוב בעוד ${e.seconds} שניות` : 'הקוד הנוכחי שגוי'); }
     };
   });
 }

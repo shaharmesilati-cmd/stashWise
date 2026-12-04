@@ -456,7 +456,7 @@ function renderReview(el) {
       ${fileBar}
       ${dups ? `<button class="link-btn left" id="rv-showdup" type="button">${review.showDup ? 'להסתיר' : 'להציג'} את מה שסונן</button>` : ''}
     </section>
-    <div class="rev">${R.map((r, i) => groupHead(R, i) + ((r.dup && !review.showDup) ? '' : `<div class="rev-row ${r.on ? '' : 'off'}" data-i="${i}">
+    <div class="rev">${R.map((r, i) => groupHead(R, i) + ((r.dup && !review.showDup) ? '' : `<div class="rev-row ${r.on ? '' : 'off'}${r.dup ? ' dup' : ''}" data-i="${i}">
       <input type="checkbox" data-k="on" ${r.on ? 'checked' : ''} aria-label="לשמור את ${esc(r.merchant)}">
       <div class="rev-main">
         <div class="rev-top"><b class="rev-name"><bdi>${esc(r.merchant)}</bdi></b><b class="rev-amt">${money(r.amount, 'auto')}</b></div>
@@ -464,6 +464,7 @@ function renderReview(el) {
           ${r.dup ? `<span class="chip warn">${r.dup === 'saved' ? 'כבר שמורה' : 'בצילום אחר'}</span>` : ''}
           ${r.fixedId ? `<span class="chip lilac">${ic('lock')}קבועה</span>` : ''}${r.kind === 'card-payment' ? `<span class="chip">${ic('card')}חיוב האשראי - לא נספר</span>` : ''}${r.kind === 'income' ? `<span class="chip good">הכנסה</span>` : ''}${r.kind === 'expense' && r.category === 'refund' ? `<span class="chip back">${ic('arrow-u-up-left')}חזר · לא נספר</span>` : ''}${r.pending ? `<span class="chip">${ic('info')}טרם נקלט - השם יתעדכן בצילום הבא</span>` : r.kind === 'expense' && r.category === 'other' ? `<span class="chip warn">${ic('question')}קטגוריה?</span>` : r.auto ? `<span class="chip good">${ic('sparkle')}סווג לבד</span>` : ''}${r.installment ? `<span class="chip">תשלום ${esc(r.installment)}</span>` : ''}
           ${txKey({ ...r, source: r.src || review.source }, state.settings) !== uploadKey() ? `<span class="chip lilac">${ic('calendar')}${monthName(txKey({ ...r, source: r.src || review.source }, state.settings)).split(' ')[0]}</span>` : ''}${r.foreign ? `<span class="chip peach">מט"ח</span>` : ''}${r.suspect ? `<span class="chip bad-soft">${ic('warning')}${r.suspect === 'range' ? 'סכום ותאריך?' : 'סכום?'}</span>` : ''}${r.guessed ? `<span class="chip warn">תאריך?</span>` : ''}${r.amount < 0 ? `<span class="chip good">חזר</span>` : ''}</div>
+        ${!r.dup && (r.suspect || r.guessed) ? `<p class="rev-why">${ic('warning')}${r.suspect ? 'לא סומנה: הסכום נראה כמו תאריך. כדאי לבדוק בתיקון ולסמן.' : 'לא סומנה: התאריך לא נקרא. כדאי לתקן את התאריך ולסמן.'}</p>` : ''}
         <div class="rev-cat" ${r.kind === 'expense' ? '' : 'hidden'}><select data-k="category" aria-label="קטגוריה">${catOptions(r.category)}</select></div>
         <details class="rev-edit"><summary>${ic('pencil')}תיקון</summary><div class="rev-f">
           <div class="field wide"><label for="rv-m-${i}">שם</label><input id="rv-m-${i}" type="text" data-k="merchant" value="${esc(r.merchant)}"></div>

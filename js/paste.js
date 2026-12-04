@@ -15,7 +15,7 @@ const INST = /תשלום\s*(\d+)\s*(?:מתוך|מ)\s*(\d+)/;
 // A real name has at least 2 Hebrew letters or one Latin word of 3+ letters (status-bar noise like "al" or "o is" does not)
 const hasWords = s => (s.match(/[\u0590-\u05FF]/g) || []).length >= 2 || /[a-z]{3,}/i.test(s);
 // Summary lines carry a TOTAL, not a purchase: skip them together with their amount
-const TOTAL = /סה["״']?\s?כ|סך\s*הכל|סך\s*חיוב|לחיוב\s*החודש|יתרה|מסגרת|ניצול|total/i;
+const TOTAL = /סה["״']?\s?כ|סך\s*הכל|סך\s*חיוב|לחיוב\s*החודש|חיוב\s*קרוב\s*ב|יתרה|מסגרת|ניצול|total/i;
 // Section titles, buttons and footers of the card app
 const HEADING = /^(עסקאות|חיובים|תנועות)(\s|$)|עסקאות\s+(שאושרו|למועד|בחו|בארץ|אחרונות)|חזרה למעלה|למועד חיוב|טרם נקלטו/;
 const CARDWORD = /card|כרטיס|גולד|זהב|פלטינום|פלטינה|טיטניום|מסטרקארד|מאסטרקארד|ויזה|visa|master|amex|אמקס|דיינרס|diners|fly|יוניק|unique|^\W*$/i;
@@ -46,7 +46,15 @@ const yy = today => today.getFullYear() % 100;
 const okDate = (d, m, y, today) => d >= 1 && d <= 31 && m >= 1 && m <= 12 && (y == null || Math.abs(y - yy(today)) <= 1);
 /** "2411.26", "24.1126", "241126", "24,11.26" alone on a line -> "24.11.26". Anything else is left as it was. */
 export function repairDate(line, today = new Date()) {
-  if (/[A-Za-z֐-׿₪]/.test(line)) return line;
+  if (/[A-Za-z֐-׿₪]/.test(line)) {
+    // "0112.26 אתר חו"ל": a date that lost a dot, at the start of a line of words with no price on it
+    const lead = line.match(/^\s*(\d[\d.,]{4,7})(\s+)(.+)$/);
+    if (lead && /[A-Za-z֐-׿]/.test(lead[3]) && !/₪|ש["״]ח|\d/.test(lead[3])) {
+      const fixed = repairDate(lead[1], today);
+      if (fixed !== lead[1]) return fixed + lead[2] + lead[3];
+    }
+    return line;
+  }
   const t = line.trim(); let m;
   if ((m = t.match(/^(\d{1,2})[.,](\d{1,2})[.,](\d{2})$/)) && okDate(+m[1], +m[2], +m[3], today)) return `${m[1]}.${m[2]}.${m[3]}`;
   if ((m = t.match(/^(\d{2})(\d{2})[.,](\d{2})$/)) && okDate(+m[1], +m[2], +m[3], today)) return `${m[1]}.${m[2]}.${m[3]}`;
@@ -115,6 +123,21 @@ export function parseStatement(text, today = new Date(), fallbackIso = null) {
     if (a && !isName && !seenContent) a = null;
     // a lone clock before any purchase is the phone's status bar - ignore it
     if (tm && !seenContent && !a && !date && !isName) continue;
+    // Isracard's app puts "ANTHROPIC ₪33.39" on one line and "01.12.26 אתר חו"ל" under it. When the purchase above
+    // has a name and an amount but no date yet, a line with a date, words and no amount is its date and a label
+    // (the place, "אתר חו"ל", "תשלומים"), not a new shop.
+    if (date && !a && isName) {
+      let j = tokens.length - 1; while (j >= 0 && tokens[j].t !== 'line' && tokens[j].t !== 'cardctx') j--;
+      const open = tokens.slice(j + 1);
+      if (j >= 0 && tokens[j].t === 'line' && open.some(k => k.t === 'name') && open.some(k => k.t === 'amount') && !open.some(k => k.t === 'date')) {
+        tokens.push({ t: 'date', v: date });
+        const tt = tm || tm2;
+        if (tt && !open.some(k => k.t === 'time')) tokens.push({ t: 'time', v: `${tt[1].padStart(2, '0')}:${tt[2]}` });
+        if (inst && !open.some(k => k.t === 'inst')) tokens.push({ t: 'inst', v: `${inst[1]}/${inst[2]}` });
+        if (name.length <= 24) tokens.push({ t: 'label', v: name });
+        continue;
+      }
+    }
     if (a || isName) tokens.push({ t: 'line' });
     if (date) tokens.push({ t: 'date', v: date });
     const tt = tm || tm2;
@@ -159,7 +182,7 @@ export function parseStatement(text, today = new Date(), fallbackIso = null) {
     removed,
     rows: rows.map(r => {
       if (r.date) lastDate = r.date;
-      return { card: r.card || firstCard || null, date: r.date || lastDate || fallbackIso || isoOf(today), time: r.time || null, merchant: r.name, place: placeOf(r.name), amount: r.amount,
+      return { card: r.card || firstCard || null, date: r.date || lastDate || fallbackIso || isoOf(today), time: r.time || null, merchant: r.name, place: placeOf(r.name) || r.label || '', amount: r.amount,
         installment: r.inst || null, foreign: !!r.fx, kind: r.inc ? 'income' : undefined, amount: r.inc ? Math.abs(r.amount) : r.credit ? -Math.abs(r.amount) : r.amount, dateGuessed: !r.date,
         suspect: looksLikeDate(r.raw, today) };
     }),

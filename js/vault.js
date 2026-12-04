@@ -60,27 +60,36 @@ async function unwrapWith(meta, pass, extractable) {
   return crypto.subtle.unwrapKey('raw', meta.wrapped, kek, { name: 'AES-GCM', iv: meta.iv }, { name: 'AES-GCM' }, extractable, ['encrypt', 'decrypt']);
 }
 
-/** Throws {code:'wrong'} or {code:'wait', seconds}. After 5 wrong tries the waits grow. */
-export async function unlock(pass) {
+/** The guessing brake after a try: after 5 wrong codes in a row the waits grow (30s, 60s, ... up to an hour). Pure, so it can be tested. */
+export function afterTry(meta, ok, now = Date.now()) {
+  if (ok) return { ...meta, fails: 0, lockUntil: 0 };
+  const fails = (meta.fails || 0) + 1;
+  return { ...meta, fails, lockUntil: fails >= 5 ? now + Math.min(3600, 30 * 2 ** (fails - 5)) * 1000 : 0 };
+}
+/** Opens the data key with a code. Every wrong code counts, also on the "change code" screen, so it cannot be used to guess. */
+async function tryCode(pass, extractable) {
   const meta = await get('meta');
   if (!meta) throw { code: 'missing' };
   const now = Date.now();
   if (meta.lockUntil > now) throw { code: 'wait', seconds: Math.ceil((meta.lockUntil - now) / 1000) };
-  try {
-    dataKey = await unwrapWith(meta, pass, false);
-  } catch {
-    meta.fails = (meta.fails || 0) + 1;
-    meta.lockUntil = meta.fails >= 5 ? now + Math.min(3600, 30 * 2 ** (meta.fails - 5)) * 1000 : 0;
-    await put('meta', meta);
-    throw { code: 'wrong', fails: meta.fails };
+  let key;
+  try { key = await unwrapWith(meta, pass, extractable); } catch {
+    const m = afterTry(meta, false, now);
+    await put('meta', m);
+    throw { code: 'wrong', fails: m.fails };
   }
-  if (meta.fails) { meta.fails = 0; meta.lockUntil = 0; await put('meta', meta); }
+  if (meta.fails) await put('meta', afterTry(meta, true));
+  return { key, meta: afterTry(meta, true) };
 }
 
+/** Throws {code:'wrong'} or {code:'wait', seconds}. After 5 wrong tries the waits grow. */
+export async function unlock(pass) {
+  dataKey = (await tryCode(pass, false)).key;
+}
+
+/** Throws {code:'wrong'} or {code:'wait', seconds}, like unlock. */
 export async function changePass(oldPass, newPass) {
-  const meta = await get('meta');
-  let dk;
-  try { dk = await unwrapWith(meta, oldPass, true); } catch { throw { code: 'wrong' }; }
+  const { key: dk, meta } = await tryCode(oldPass, true);
   const salt = rand(16), iv = rand(12);
   const kek = await deriveKek(newPass, salt, ITER, ['wrapKey', 'unwrapKey']);
   const wrapped = new Uint8Array(await crypto.subtle.wrapKey('raw', dk, kek, { name: 'AES-GCM', iv }));
