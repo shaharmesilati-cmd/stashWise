@@ -5,7 +5,7 @@ import { state, catById, upsertTx, persist, changed, addCategory, monthSalary, s
 import { monthSummary, shiftKey, normMerchant, dailyBank, isoOf, periodOf, budgetKeyOf } from '../calc.js';
 import { $, $$, esc, ic, money, fmt0, MONTHS, openSheet, toast, shortDate } from '../util.js';
 import { txRow, catIcon } from './parts.js';
-import { monthInsights, needsCategory, isGenericMerchant, catBreakdown } from '../insights.js';
+import { monthInsights, needsCategory, isGenericMerchant, catBreakdown, autoSaved } from '../insights.js';
 import { sameBusiness } from '../categorize.js';
 
 const R = 52, CIRC = 2 * Math.PI * R;
@@ -40,7 +40,10 @@ export function render(el) {
     // today: one big number. Underneath: where it comes from (daily + saved)
     const base = B.morning - (B.lockUsedToday || 0); // money moved to savings is not "used up" money
     const over = B.balance < 0, left = base > 0 ? Math.min(1, Math.max(0, B.balance) / base) : 0;
-    const savedNow = savedLeft(B), inVault = vaultTotal(S), monthVault = vaultMonth(S, C);
+    const savedNow = savedLeft(B), monthVault = vaultMonth(S, C);
+    // "what is not spent is saved": past months' leftovers and this month so far count by themselves
+    const auto = S.autoSave ? autoSaved(S, state.tx, key) : null;
+    const inVault = vaultTotal(S) + (auto ? Math.max(0, auto.past + savedNow) : 0);
     // a big overspend is not shown as a big scary minus: the big number becomes tomorrow's money
     const calmOver = over && B.tomorrow != null && -B.balance > B.daily;
     const bigV = calmOver ? Math.max(0, B.tomorrow) : Math.abs(B.balance), bigL = calmOver ? 'מחר אפשר להוציא' : over ? 'עברת היום ב-' : 'אפשר להוציא היום';
@@ -65,10 +68,11 @@ export function render(el) {
         <span class="t-lbl">נשאר עד סוף החודש</span><b class="t-big num">${money(C.remaining)}</b>
         <span class="t-bar" title="כסף מול זמן"><i style="width:${(monthPct * 100).toFixed(1)}%"></i><em style="inset-inline-start:${((1 - timePct) * 100).toFixed(1)}%"></em></span>
         <span class="t-sub">${C.daysLeft === 1 ? 'יום אחרון' : `${C.daysLeft} ימים`}${C.incomeSource === 'estimate' ? ' · משכורת משוערת' : C.untracked > 0 ? ' · חודש ראשון' : ''}</span></a>
-      <button type="button" class="mtile save-tile${inVault ? '' : ' empty'}" id="piggy" aria-label="בחיסכון ${fmt0(inVault)} שקלים">
+      <button type="button" class="mtile save-tile${inVault ? '' : ' empty'}" id="piggy" aria-label="${auto ? 'נחסך' : 'בחיסכון'} ${fmt0(inVault)} שקלים">
         <span class="coins" id="piggy-anim" aria-hidden="true" data-fill="${coinFill(inVault, B.base * 2).toFixed(3)}"></span>
-        <span class="t-lbl">בחיסכון</span><b class="t-big num" id="saved-n" data-count="${Math.round(inVault)}">${money(inVault)}</b>
-        <span class="t-sub ${monthVault ? 'good' : savedNow >= 10 ? 'gold' : ''}">${monthVault ? `+${money(monthVault)} החודש` : savedNow >= 10 ? `להעביר ${money(Math.floor(savedNow))}` : inVault ? '&nbsp;' : 'עוד ריק'}</span></button>
+        <span class="t-lbl">${auto ? 'נחסך' : 'בחיסכון'}</span><b class="t-big num" id="saved-n" data-count="${Math.round(inVault)}">${money(inVault)}</b>
+        ${auto ? `<span class="t-sub ${savedNow + monthVault >= 1 ? 'good' : ''}">${savedNow + monthVault >= 1 ? `+${money(savedNow + monthVault)} החודש` : inVault ? '&nbsp;' : 'עוד ריק'}</span>`
+        : `<span class="t-sub ${monthVault ? 'good' : savedNow >= 10 ? 'gold' : ''}">${monthVault ? `+${money(monthVault)} החודש` : savedNow >= 10 ? `להעביר ${money(Math.floor(savedNow))}` : inVault ? '&nbsp;' : 'עוד ריק'}</span>`}</button>
     </section>`);
   } else {
     // past or future month, or the month is already over budget: the month is the story
@@ -184,7 +188,7 @@ function wireBank(el, B, C) {
   const S = state.settings, box = $('#piggy-anim', tile), g = savedGrew(B, S, C);
   if (g.grew) $('#saved-n', tile).dataset.from = g.from;
   coins(box, +box.dataset.fill, g.grew ? coinFill(g.from, B.base * 2) : null);
-  tile.onclick = () => { replayCoins(box); setTimeout(() => openVault(B, C), calm() ? 0 : 450); };
+  tile.onclick = () => { replayCoins(box); setTimeout(() => (S.autoSave ? openAutoSaved(B, C) : openVault(B, C)), calm() ? 0 : 450); };
 }
 
 /** "How is today's number calculated?" - the sum as a picture, the last days, and a what-if slider. */
@@ -228,6 +232,16 @@ function openWhy(B, C) {
     };
     r.oninput = show; show();
   });
+}
+
+/** "What is not spent is saved": the total, this month so far, and every past month - nothing to move by hand. */
+function openAutoSaved(B, C) {
+  const S = state.settings, A = autoSaved(S, state.tx, state.ui.curKey), now = B ? savedLeft(B) : 0, vault = vaultTotal(S);
+  const total = vault + Math.max(0, A.past + now);
+  const row = (label, v) => `<div class="aside-row"><span>${label}</span><b class="num ${v < 0 ? 't-bad' : ''}">${v < 0 ? '−' : ''}${money(Math.abs(v))}</b></div>`;
+  openSheet('נחסך', `<div class="vault-big"><span class="coins big" id="vs-coins" aria-hidden="true"></span><div><small class="muted">נחסך עד היום</small><b class="num">${money(total)}</b></div></div>
+    <div class="aside-rows">${now >= 1 ? row('החודש עד עכשיו', Math.round(now)) : ''}${A.months.slice(0, 12).map(m => row(monthLabel(m.key), m.left)).join('')}${vault >= 1 ? row('הועבר לחיסכון', vault) : ''}</div>
+    <p class="hint">${ic('info')} מה שלא יוצא נחסך לבד. אפשר לשנות בתקציב.</p>`, sh => { coins($('#vs-coins', sh), coinFill(total, B ? B.base * 2 : 1), 0); });
 }
 
 /** Savings: what was saved this month, how much more is possible, and moving it to real savings. */
@@ -339,13 +353,13 @@ function nextStep(S, C, key, B) {
     if (top) return `<button type="button" class="card next overc" data-catd="${esc(top.c.id)}"><div class="nx-h">${catIcon(top.c)}<b>${esc(top.c.name)}</b><b class="num">${money(top.sp)}</b>${ic('caret-left', 'go')}</div></button>`;
   }
   // the first days of a month: how the last one ended, and one tap to put what was left aside
-  const P = C.isCurrent && C.elapsed <= 3 && S.closed !== shiftKey(key, -1) ? monthSummary(S, state.tx, shiftKey(key, -1)) : null;
+  const P = !S.autoSave && C.isCurrent && C.elapsed <= 3 && S.closed !== shiftKey(key, -1) ? monthSummary(S, state.tx, shiftKey(key, -1)) : null;
   const justMoved = Date.now() - (state.ui.movedAt || 0) < 4000;
   if (P && P.inPeriod.length && P.remaining >= 10 && !justMoved)
     return `<section class="card next monthend"><div class="nx-h"><span class="nx-ic">${ic('coins')}</span><b>${monthLabel(shiftKey(key, -1)).split(' ')[0]} נגמר עם ${money(P.remaining)}</b></div>
       <div class="btn-row"><button class="btn small gold" type="button" data-close-month="${Math.floor(P.remaining)}">${ic('lock-key')}להעביר לחיסכון</button><button class="btn small ghost" type="button" data-close-month="0">לא עכשיו</button></div></section>`;
   // evening: what is left of today can go to savings in one tap
-  if (B && C.isCurrent && new Date().getHours() >= 20 && B.balance >= 10 && !justMoved)
+  if (!S.autoSave && B && C.isCurrent && new Date().getHours() >= 20 && B.balance >= 10 && !justMoved)
     return `<section class="card next evening"><div class="nx-h"><span class="nx-ic">${ic('piggy')}</span><b>נשארו היום ${money(B.balance)}</b></div>
       <button class="btn small gold" type="button" data-close-day="${Math.round(B.balance)}">${ic('lock-key')}להעביר לחיסכון</button></section>`;
   const hasSlip = C.incomeSource === 'actual'; // the salary of this month already came in (slip or bank)
@@ -452,7 +466,7 @@ function openAside() {
 }
 function monthStrip(C, key) {
   const aside = C.fixedTotal + C.savings + C.locked + C.untracked, over = C.remaining < 0;
-  const guess = C.incomeSource !== 'actual';
+  const guess = C.incomeSource !== 'actual' && C.incomeSource !== 'fixed';
   return `<section class="mstrip" aria-label="החודש במספרים">
     <button type="button" class="ms-cell" data-salary="${key}"><small>נכנס</small><b class="num">${money(C.income)}</b>${guess ? '<em>משוער</em>' : ''}</button>
     <button type="button" class="ms-cell" id="ms-aside"><small>${asideLabel(C)}</small><b class="num">${money(aside)}</b></button>

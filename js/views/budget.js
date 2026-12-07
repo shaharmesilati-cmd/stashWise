@@ -41,7 +41,8 @@ export function render(el) {
   <section class="card"><div class="card-h"><h2>${ic('hand-coins')} הכנסה</h2></div>
     <div class="row2">
       <div class="field"><label for="bd-inc">משכורת רגילה (נטו)</label><input id="bd-inc" type="number" inputmode="decimal" value="${S.income || ''}" placeholder="למשל 12000"></div>
-      <div class="field"><label for="bd-base">בסיס לתכנון</label><input id="bd-base" type="number" inputmode="decimal" value="${S.baseIncome || ''}" placeholder="${(() => { const b = monthSummary({ ...S, baseIncome: 0 }, state.tx, nowKey()).incomeBase; return b ? 'אוטומטי ' + fmt0(b) : 'אוטומטי'; })()}"></div>
+      <label class="check" style="grid-column:1/-1"><input type="checkbox" id="bd-fixed"${S.fixedSalary ? ' checked' : ''}> <span>המשכורת קבועה</span></label>
+      ${S.fixedSalary ? '' : `<div class="field"><label for="bd-base">בסיס לתכנון</label><input id="bd-base" type="number" inputmode="decimal" value="${S.baseIncome || ''}" placeholder="${(() => { const b = monthSummary({ ...S, baseIncome: 0 }, state.tx, nowKey()).incomeBase; return b ? 'אוטומטי ' + fmt0(b) : 'אוטומטי'; })()}"></div>`}
       <div class="field"><label for="bd-sd">חודש התקציב מתחיל ב-</label><select id="bd-sd">${Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}" ${S.startDay === i + 1 ? 'selected' : ''}>${i + 1} לחודש</option>`).join('')}</select></div>
       <div class="field" style="grid-column:1/-1"><label for="bd-bc">קנייה באשראי נספרת</label><select id="bd-bc">
         <option value="0" ${S.byCharge ? '' : 'selected'}>בחודש שבו קניתי</option>
@@ -64,6 +65,8 @@ export function render(el) {
 
   <section class="card"><div class="card-h"><h2>${ic('piggy')} חיסכון</h2>
       <div class="seg" role="group" aria-label="סוג החיסכון"><button type="button" data-svm="percent" class="${S.savings.mode === 'percent' ? 'on' : ''}">אחוז</button><button type="button" data-svm="fixed" class="${S.savings.mode === 'fixed' ? 'on' : ''}">סכום</button></div></div>
+    <div class="field"><span class="lbl" id="sv-auto-l">מה שלא יוצא</span><div class="seg wide" role="group" aria-labelledby="sv-auto-l">
+      <button type="button" data-auto="0" class="${S.autoSave ? '' : 'on'}" aria-pressed="${!S.autoSave}">מעביר בעצמי</button><button type="button" data-auto="1" class="${S.autoSave ? 'on' : ''}" aria-pressed="${!!S.autoSave}">נחסך לבד</button></div></div>
     <div class="field"><label for="sv-v">${S.savings.mode === 'percent' ? 'אחוז מההכנסה לחיסכון' : 'סכום לחיסכון בכל חודש (₪)'}</label><input id="sv-v" type="number" inputmode="decimal" value="${S.savings.value || ''}"></div>
     <p id="sv-line" class="sv-line">${savingsLine()}</p>
     <div class="elist">${S.goals.map(g => { const p = g.target ? Math.min(100, g.saved / g.target * 100) : 0; const months = g.monthly && g.target > g.saved ? Math.ceil((g.target - g.saved) / g.monthly) : 0; return `<div class="goal">
@@ -120,11 +123,20 @@ function wire(el) {
     i.onblur = () => { commit(false); const now = monthSalary(k); i.value = now ? fmt0(now) : ''; last = now; };
     i.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); i.blur(); } };
   });
-  $('#bd-base', el).oninput = e => { S.baseIncome = Math.max(0, num(e.target.value)); save(); };
+  const base = $('#bd-base', el); if (base) base.oninput = e => { S.baseIncome = Math.max(0, num(e.target.value)); save(); };
+  $('#bd-fixed', el).onchange = e => {
+    S.fixedSalary = e.target.checked; persist(); changed('month'); render(el);
+    toast(S.fixedSalary ? (S.income > 0 ? `כל חודש מתוכנן לפי ${money(S.income)}` : 'עכשיו כותבים את המשכורת הרגילה') : 'עד שהמשכורת נכנסת, החישוב לפי הערכה זהירה');
+  };
   $('#bd-inc', el).oninput = e => { S.income = Math.max(0, num(e.target.value)); save(); };
   $('#bd-bc', el).onchange = e => { S.byCharge = e.target.value === '1'; persist(); changed('month'); toast(S.byCharge ? 'מעכשיו קנייה באשראי נספרת בחודש שבו הכסף יורד מהחשבון.' : 'מעכשיו קנייה נספרת בחודש שבו קנית.'); };
   $('#bd-sd', el).onchange = e => { S.startDay = +e.target.value; state.ui.curKey = budgetKeyOf(isoOf(new Date()), S.startDay); persist(); changed('month'); };
   $('#sv-v', el).oninput = e => { const v = Math.max(0, num(e.target.value)); S.savings.value = S.savings.mode === 'percent' ? Math.min(100, v) : v; save(); };
+  $$('[data-auto]', el).forEach(b => b.onclick = () => {
+    const on = b.dataset.auto === '1'; if (on === !!S.autoSave) return;
+    S.autoSave = on; persist(); changed('settings'); render(el);
+    toast(on ? 'מעכשיו מה שלא יוצא נחסך לבד' : 'מעכשיו מעבירים לחיסכון בלחיצה');
+  });
   $$('[data-svm]', el).forEach(b => b.onclick = () => {
     const to = b.dataset.svm; if (to === S.savings.mode) return;
     const inc = monthSummary(S, state.tx, nowKey()).income, v = S.savings.value || 0;

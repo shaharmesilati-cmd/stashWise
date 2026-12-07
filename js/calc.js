@@ -55,7 +55,7 @@ const sum = (list, f = t => t.amount) => list.reduce((a, t) => a + (Number(f(t))
  *     plus any smaller income that already came in. When the real salary arrives and it is higher,
  *     the extra is simply added to the days that are left.
  *   - with no history yet, the salary typed in the budget screen is used.
- * Returns { income, source: 'actual' | 'estimate' | 'planned', estimate }.
+ * Returns { income, source: 'actual' | 'estimate' | 'planned' | 'fixed', estimate }. 'fixed' = the user marked the salary as fixed.
  */
 /** The salary rows of a month: salary-size, typed, from a slip, or an income that comes back every month (a second earner). */
 export function salaryRows(settings, allTx, key) {
@@ -73,6 +73,8 @@ export function salaryRows(settings, allTx, key) {
  */
 export function incomeOf(settings, allTx, key) {
   const parts = {}, raw = incomeRaw(settings, allTx, key, parts);
+  // a fixed salary: every month is planned with it, no guess and no cushion; a salary that really came in still counts
+  if (settings.fixedSalary && Number(settings.income) > 0) return raw;
   if (!settings.smooth) return raw;
   const salIn = k => sum(salaryRows(settings, allTx, k));
   const baseOf = k => {
@@ -103,20 +105,22 @@ function incomeRaw(settings, allTx, key, parts = null) {
   const recurs = a => a >= 1500 && pastAll.filter(l => l.some(t => Math.abs(t.amount - a) <= a * 0.15)).length >= 2;
   const sal = t => isSalary(t, settings) || recurs(Number(t.amount));
   const planned = Number(settings.income) || 0;
+  const fixed = !!settings.fixedSalary && planned > 0;
   // only salary-size income counts as "the salary": a month with just a small transfer is not "the lowest salary"
   const past = pastAll.map(l => l.filter(sal)).filter(l => l.length);
-  const estimate = past.length ? Math.min(...past.map(l => sum(l))) : planned;
+  const estimate = fixed ? planned : past.length ? Math.min(...past.map(l => sum(l))) : planned;
   const count = past.length ? Math.min(...past.map(l => l.length)) : 1; // how many salaries a month usually has (two earners = 2)
   const now = incomeIn(key), salNow = now.filter(sal), got = sum(salNow), other = sum(now.filter(t => !sal(t)));
   const slip = salNow.some(t => t.source === 'payslip');
   const typed = salNow.some(t => t.source === 'salary'); // the user typed this month's salary: that is the answer
-  const arrived = past.length
+  const arrived = fixed ? typed || slip || got >= planned * 0.5
+    : past.length
     ? typed || (salNow.length >= count && got >= estimate * 0.5) || got >= estimate || (slip && count <= 1)
     : typed || slip || (planned > 0 ? got >= planned * 0.5 : got > 0);
   if (parts) { parts.got = got; parts.other = other; }
   if (arrived) return { income: got + other, source: 'actual', estimate };
   // still waiting: the cautious estimate (a salary that already came is part of it), plus any small extra income
-  return { income: Math.max(estimate, got) + other, source: past.length ? 'estimate' : 'planned', estimate };
+  return { income: Math.max(estimate, got) + other, source: fixed ? 'fixed' : past.length ? 'estimate' : 'planned', estimate };
 }
 
 /** The day a payment of an installment purchase is charged: payment k of n comes k-1 months after the purchase. */

@@ -914,3 +914,5 @@ button.ms-cell { cursor: pointer; } button.ms-cell small { color: #006AA3; }
 .aside-rows { display: flex; flex-direction: column; gap: 2px; margin-bottom: 12px; }
 .aside-row { display: flex; justify-content: space-between; align-items: center; min-height: 44px; padding: 0 4px; border-bottom: 1px solid var(--line); }
 .aside-row:last-child { border-bottom: 0; }
+.seg.wide { display: flex; width: 100%; }
+.seg.wide button { flex: 1; min-height: 44px; }

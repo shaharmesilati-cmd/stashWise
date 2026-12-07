@@ -1077,3 +1077,33 @@ console.log('v1.2 tests passed');
   assert.deepEqual(mergeData(atStart, now, fromSync).tx.map(x => x.id).sort(), ['1', 'other', 'typed']);
   console.log('v3.14 shared account tests passed');
 }
+
+// ---- v3.14.1 "what is not spent is saved" (autoSave accounts) ----
+{
+  const { autoSaved } = await import('../js/insights.js');
+  const S = { income: 3000, startDay: 1, savings: { mode: 'percent', value: 0 }, fixed: [], categories: [{ id: 'other' }], autoSave: true };
+  const ex = (date, amount) => ({ id: date + amount, date, merchant: 'x', amount, kind: 'expense', category: 'other' });
+  const salary = date => ({ id: 's' + date, date, merchant: 'משכורת', amount: 3000, kind: 'income', source: 'salary' });
+  const tx = [salary('2026-09-01'), ex('2026-09-02', 2500), salary('2026-10-01'), ex('2026-10-03', 3200), salary('2026-12-01'), ex('2026-12-02', 100)];
+  const A = autoSaved(S, tx, '2026-12', new Date(2026, 11, 7));
+  assert.deepEqual(A.months.map(m => [m.key, m.left]), [['2026-10', -200], ['2026-09', 400]], 'October overspent takes back; November has no records and is skipped; December is still running; Sept 1 (before recording began) is not counted');
+  assert.equal(A.past, 200);
+  assert.equal(autoSaved(S, [], '2026-12').past, 0);
+  console.log('v3.14.1 auto-saved tests passed');
+}
+
+// ---- v3.14.1 fixed salary: plan every month with it, no "estimated" ----
+{
+  const S0 = { income: 10000, startDay: 1, savings: { mode: 'percent', value: 0 }, fixed: [], categories: [{ id: 'other' }], smooth: true };
+  const sal = (date, amount) => ({ id: 's' + date, date, merchant: 'משכורת', amount, kind: 'income', source: 'bank' });
+  const tx = [sal('2026-09-01', 7000), sal('2026-10-01', 11000), sal('2026-11-01', 9000)];
+  const today = new Date(2026, 11, 3);
+  const est = monthSummary(S0, tx, '2026-12', today);
+  assert.equal(est.income, 7000, 'not fixed: the cautious estimate (lowest of the last 3)');
+  const fx = monthSummary({ ...S0, fixedSalary: true }, tx, '2026-12', today);
+  assert.equal(fx.income, 10000); assert.equal(fx.incomeSource, 'fixed', 'fixed: the salary that was typed, not "estimated"');
+  const came = monthSummary({ ...S0, fixedSalary: true }, [...tx, sal('2026-12-01', 10400)], '2026-12', today);
+  assert.equal(came.income, 10400); assert.equal(came.incomeSource, 'actual', 'the real salary still wins once it arrives');
+  assert.equal(monthSummary({ ...S0, income: 0, fixedSalary: true }, tx, '2026-12', today).income, 7000, 'fixed without a typed salary = as before');
+  console.log('v3.14.1 fixed salary tests passed');
+}

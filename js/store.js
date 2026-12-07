@@ -29,6 +29,8 @@ export function normalizeSettings(d) {
   s.autoLockMin = [1, 5, 15, 30].includes(+d.autoLockMin) ? +d.autoLockMin : 5;
   s.lastBackup = Number(d.lastBackup) || 0;
   s.byCharge = d.byCharge === true;
+  s.fixedSalary = d.fixedSalary === true; // the salary is the same every month: plan with it, no "estimated"
+  s.autoSave = d.autoSave === true; // what is not spent is saved by itself (no moving to savings by hand)
   s.smooth = d.smooth !== false; // base salary + cushion (on unless turned off)
   s.baseIncome = pos(d.baseIncome); // 0 = automatic (lowest of the last 3 salaries)
   s.closed = /^\d{4}-\d{2}$/.test(d.closed || '') ? d.closed : ''; // the last month whose summary card was handled

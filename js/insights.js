@@ -1,5 +1,6 @@
 // Short, friendly observations about the month (in the spirit of "we noticed..."). Pure functions, tested.
-import { monthSummary, shiftKey, periodOf, isCounted, isoOf } from './calc.js';
+import { monthSummary, shiftKey, periodOf, isCounted, isoOf, txKey } from './calc.js';
+const budgetKeyOfTx = (t, S) => txKey(t, S);
 
 const FOOD = new Set(['food']);
 
@@ -127,4 +128,19 @@ export function catBreakdown(settings, tx, key, today = new Date()) {
   })).filter(r => r.sp > 0 || r.prev > 0).sort((a, b) => b.sp - a.sp || b.prev - a.prev);
   for (const r of rows) { r.share = total ? r.sp / total : 0; r.delta = r.sp - r.prev; }
   return { rows, total, fixed: C.fixedTotal, isCurrent: C.isCurrent };
+}
+
+/**
+ * "What is not spent is saved" (an account with autoSave, like a shared home account): the savings fill up by themselves.
+ * Every finished month that has records adds what was left at its end (an overspent month takes it back), on top of money
+ * moved to the vault by hand. Months with no records at all are skipped: no records is not the same as no spending.
+ * Returns { past, months: [{key, left}] } - newest month first.
+ */
+export function autoSaved(settings, tx, curKey, today = new Date()) {
+  const keys = new Set();
+  for (const t of tx) if (t && t.date && t.kind === 'expense') keys.add(budgetKeyOfTx(t, settings));
+  const months = [...keys].filter(k => k < curKey).sort().reverse().slice(0, 36)
+    .map(k => ({ key: k, left: Math.round(monthSummary(settings, tx, k, today).remaining) }))
+    .filter(m => m.left !== 0);
+  return { past: months.reduce((a, m) => a + m.left, 0), months };
 }
