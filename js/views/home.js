@@ -52,7 +52,8 @@ export function render(el) {
       </button>
       <div class="h-parts">${calmOver ? `<span class="hp warn-soft">עברת היום ב-${money(-B.balance)}</span>`
         : over ? `<span class="hp">${ic('sun')}מחר ${money(B.tomorrow ?? 0)}</span>`
-        : `<span class="hp">${money(B.daily)} היום</span>${B.saved >= 1 ? `<span class="hp-plus">+</span><span class="hp gold">${money(B.saved)} שחסכת</span>` : ''}${B.spentToday > 0 ? `<span class="hp-plus">−</span><span class="hp">${money(B.spentToday)} יצאו</span>` : ''}${(B.lockUsedToday || 0) >= 1 ? `<span class="hp-plus">−</span><span class="hp">${money(B.lockUsedToday)} לחיסכון</span>` : ''}`}</div>
+        // one calm line, no sums: what was saved and what went out today. The full calculation is behind the "?".
+        : `${B.saved >= 1 ? `<span class="hp gold">${money(B.saved)} שחסכת</span>` : ''}${B.spentToday > 0 ? `<span class="hp">יצאו היום ${money(B.spentToday)}</span>` : ''}`}</div>
     </section>`);
     parts.push(monthStrip(C, key));
     if (state.tx.length) parts.push(nextStep(S, C, key, B)); // a brand-new user already has the two steps above
@@ -428,18 +429,33 @@ function wire(el, cats) {
     setTimeout(changed, 650);
   };
   $('#analysis', el).onclick = openAnalysis;
+  const asideBtn = $('#ms-aside', el); if (asideBtn) asideBtn.onclick = openAside;
 }
 
 /**
  * The month at a glance: what came in (tap to set the salary), what is set aside (fixed + saving), what was spent, what is left.
  * The four numbers add up: in - set aside - spent = left.
  */
+/** The label says only what is really in the number (no "חיסכון" when nothing is saved). */
+function asideLabel(C) {
+  const p = [C.fixedTotal > 0 && 'קבוע', (C.savings > 0 || C.locked > 0) && 'חיסכון'].filter(Boolean);
+  if (C.untracked > 0) return p.length ? 'בצד' : 'לפני שהתחלת';
+  return p.length ? p.join('+') : 'קבוע+חיסכון';
+}
+/** What makes up the "set aside" number, one short line each. */
+function openAside() {
+  const C = monthSummary(state.settings, state.tx, state.ui.curKey);
+  const rows = [['הוצאות קבועות', C.fixedTotal], ['חיסכון חודשי', C.savings], ['הועבר לחיסכון', C.locked], ['ימים לפני שהתחלת לרשום', C.untracked]].filter(r => r[1] >= 1);
+  openSheet('מה בצד החודש', `${rows.length ? `<div class="aside-rows">${rows.map(([l, v]) => `<div class="aside-row"><span>${l}</span><b class="num">${money(v)}</b></div>`).join('')}</div>` : '<p class="muted">אין כלום בצד החודש.</p>'}
+    ${C.untracked >= 1 ? `<p class="hint">${ic('calendar')} בחודש הראשון, ימים שלפני שהתחלת לרשום לא נספרים כחיסכון ולא כהוצאה.</p>` : ''}
+    <a class="btn wide" href="#budget">${ic('sliders')}לשינוי בתקציב</a>`, (sh, close) => { sh.querySelector('a').onclick = () => close(); });
+}
 function monthStrip(C, key) {
   const aside = C.fixedTotal + C.savings + C.locked + C.untracked, over = C.remaining < 0;
   const guess = C.incomeSource !== 'actual';
   return `<section class="mstrip" aria-label="החודש במספרים">
     <button type="button" class="ms-cell" data-salary="${key}"><small>נכנס</small><b class="num">${money(C.income)}</b>${guess ? '<em>משוער</em>' : ''}</button>
-    <div class="ms-cell"><small>קבוע+חיסכון</small><b class="num">${money(aside)}</b></div>
+    <button type="button" class="ms-cell" id="ms-aside"><small>${asideLabel(C)}</small><b class="num">${money(aside)}</b></button>
     <div class="ms-cell"><small>הוצאות</small><b class="num">${money(C.spent)}</b></div>
     <div class="ms-cell ${over ? 'over' : 'left'}"><small>${over ? 'חריגה' : 'נשאר'}</small><b class="num">${money(Math.abs(C.remaining))}</b></div>
   </section>`;

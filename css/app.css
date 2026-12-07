@@ -906,3 +906,11 @@ button.ms-cell { cursor: pointer; } button.ms-cell small { color: #006AA3; }
 /* on a phone the account pill takes the brand's place, so the header always fits in one row */
 @media (max-width: 480px) { .top > .brand { display: none; } }
 @media (max-width: 480px) { .top:has(#m-today:not([hidden])) .acc-btn .acc-name { display: none; } }
+
+/* v3.14.1 - one calm line under the big number; the "set aside" breakdown */
+.h-parts { flex-wrap: nowrap; }
+.h-parts .hp { white-space: nowrap; }
+@media (max-width: 360px) { .h-parts .hp { padding: 6px 10px; font-size: .84rem; } }
+.aside-rows { display: flex; flex-direction: column; gap: 2px; margin-bottom: 12px; }
+.aside-row { display: flex; justify-content: space-between; align-items: center; min-height: 44px; padding: 0 4px; border-bottom: 1px solid var(--line); }
+.aside-row:last-child { border-bottom: 0; }

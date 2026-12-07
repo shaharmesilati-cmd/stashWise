@@ -117,8 +117,12 @@ export async function switchAccount(id) {
 
 /** Shows what came from the other phone (a shared account) and saves it. The month on screen stays. */
 export function applyShared(d) {
-  const k = state.ui.curKey;
+  const k = state.ui.curKey, keepS = state.settings, keepTx = state.tx;
   apply(d); state.ui.curKey = k;
+  // the same objects stay in place: a screen in the middle of typing (the budget) keeps writing into what is saved
+  for (const key of Object.keys(keepS)) delete keepS[key];
+  Object.assign(keepS, state.settings); state.settings = keepS;
+  keepTx.length = 0; keepTx.push(...state.tx); state.tx = keepTx;
   persist(true); changed('sync');
 }
 
