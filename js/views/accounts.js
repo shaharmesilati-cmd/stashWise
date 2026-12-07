@@ -176,7 +176,9 @@ export async function runSync(id, opts = {}) {
   const r = await vault.syncInfo(id);
   if (!r || !syncReady()) return null;
   const isCur = () => vault.currentAccount() === id;
-  const meta = (list.find(a => a.id === id) || {});
+  let meta = list.find(a => a.id === id);
+  if (!meta) { try { meta = (await vault.accounts()).find(a => a.id === id); } catch { } }
+  meta = meta || {};
   try {
     if (isCur() && !(await flushNow())) return null;  // never sync over data that is not stored yet
     const res = await syncOnce(r, {
