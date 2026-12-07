@@ -66,7 +66,7 @@ export function render(el) {
   <section class="card"><div class="card-h"><h2>${ic('piggy')} חיסכון</h2>
       <div class="seg" role="group" aria-label="סוג החיסכון"><button type="button" data-svm="percent" class="${S.savings.mode === 'percent' ? 'on' : ''}">אחוז</button><button type="button" data-svm="fixed" class="${S.savings.mode === 'fixed' ? 'on' : ''}">סכום</button></div></div>
     <div class="field"><span class="lbl" id="sv-auto-l">מה שלא יוצא</span><div class="seg wide" role="group" aria-labelledby="sv-auto-l">
-      <button type="button" data-auto="0" class="${S.autoSave ? '' : 'on'}" aria-pressed="${!S.autoSave}">מעביר בעצמי</button><button type="button" data-auto="1" class="${S.autoSave ? 'on' : ''}" aria-pressed="${!!S.autoSave}">נחסך לבד</button></div></div>
+      <button type="button" data-auto="0" class="${S.carryOver ? '' : 'on'}" aria-pressed="${!S.carryOver}">מעביר בעצמי</button><button type="button" data-auto="1" class="${S.carryOver ? 'on' : ''}" aria-pressed="${!!S.carryOver}">כסף נצבר</button></div></div>
     <div class="field"><label for="sv-v">${S.savings.mode === 'percent' ? 'אחוז מההכנסה לחיסכון' : 'סכום לחיסכון בכל חודש (₪)'}</label><input id="sv-v" type="number" inputmode="decimal" value="${S.savings.value || ''}"></div>
     <p id="sv-line" class="sv-line">${savingsLine()}</p>
     <div class="elist">${S.goals.map(g => { const p = g.target ? Math.min(100, g.saved / g.target * 100) : 0; const months = g.monthly && g.target > g.saved ? Math.ceil((g.target - g.saved) / g.monthly) : 0; return `<div class="goal">
@@ -133,9 +133,9 @@ function wire(el) {
   $('#bd-sd', el).onchange = e => { S.startDay = +e.target.value; state.ui.curKey = budgetKeyOf(isoOf(new Date()), S.startDay); persist(); changed('month'); };
   $('#sv-v', el).oninput = e => { const v = Math.max(0, num(e.target.value)); S.savings.value = S.savings.mode === 'percent' ? Math.min(100, v) : v; save(); };
   $$('[data-auto]', el).forEach(b => b.onclick = () => {
-    const on = b.dataset.auto === '1'; if (on === !!S.autoSave) return;
-    S.autoSave = on; persist(); changed('settings'); render(el);
-    toast(on ? 'מעכשיו מה שלא יוצא נחסך לבד' : 'מעכשיו מעבירים לחיסכון בלחיצה');
+    const on = b.dataset.auto === '1'; if (on === !!S.carryOver) return;
+    S.carryOver = on; persist(); changed('settings'); render(el);
+    toast(on ? 'מעכשיו מה שנשאר בסוף החודש מצטרף לחודש הבא' : 'מעכשיו מעבירים לחיסכון בלחיצה');
   });
   $$('[data-svm]', el).forEach(b => b.onclick = () => {
     const to = b.dataset.svm; if (to === S.savings.mode) return;

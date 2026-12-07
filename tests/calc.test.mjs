@@ -1078,18 +1078,29 @@ console.log('v1.2 tests passed');
   console.log('v3.14 shared account tests passed');
 }
 
-// ---- v3.14.1 "what is not spent is saved" (autoSave accounts) ----
+// ---- v3.14.1 "כסף נצבר" (carryOver, only an account that chose it) ----
 {
-  const { autoSaved } = await import('../js/insights.js');
-  const S = { income: 3000, startDay: 1, savings: { mode: 'percent', value: 0 }, fixed: [], categories: [{ id: 'other' }], autoSave: true };
+  const { carryIn, dailyBank } = await import('../js/calc.js');
+  const { carryMonths } = await import('../js/insights.js');
+  const S = { income: 3000, startDay: 1, savings: { mode: 'percent', value: 0 }, fixed: [], categories: [{ id: 'other' }], carryOver: true };
   const ex = (date, amount) => ({ id: date + amount, date, merchant: 'x', amount, kind: 'expense', category: 'other' });
   const salary = date => ({ id: 's' + date, date, merchant: 'משכורת', amount: 3000, kind: 'income', source: 'salary' });
-  const tx = [salary('2026-09-01'), ex('2026-09-02', 2500), salary('2026-10-01'), ex('2026-10-03', 3200), salary('2026-12-01'), ex('2026-12-02', 100)];
-  const A = autoSaved(S, tx, '2026-12', new Date(2026, 11, 7));
-  assert.deepEqual(A.months.map(m => [m.key, m.left]), [['2026-10', -200], ['2026-09', 400]], 'October overspent takes back; November has no records and is skipped; December is still running; Sept 1 (before recording began) is not counted');
-  assert.equal(A.past, 200);
-  assert.equal(autoSaved(S, [], '2026-12').past, 0);
-  console.log('v3.14.1 auto-saved tests passed');
+  const tx = [salary('2026-09-01'), ex('2026-09-01', 2000), salary('2026-10-01'), ex('2026-10-03', 3500), salary('2026-12-01'), ex('2026-12-02', 100)];
+  const today = new Date(2026, 11, 7);
+  assert.equal(carryIn(S, tx, '2026-10', today), 1000, 'September left 1000');
+  assert.equal(carryIn(S, tx, '2026-12', today), 500, 'October: 3000 + 1000 carried - 3500 = 500; November has no records and is skipped');
+  const D = monthSummary(S, tx, '2026-12', today);
+  assert.equal(D.carry, 500); assert.equal(D.available, 3500, 'the month has its salary plus what was carried');
+  const off = monthSummary({ ...S, carryOver: false }, tx, '2026-12', today);
+  assert.equal(off.carry, 0); assert.equal(off.available, 3000, 'an account without the option is exactly as before');
+  const Bon = dailyBank(S, tx, '2026-12', today), Boff = dailyBank({ ...S, carryOver: false }, tx, '2026-12', today);
+  assert.ok(Bon.base > Boff.base, 'the daily goes up with the carried money');
+  assert.ok(Math.abs(Bon.base - 3500 / 31) < 0.01);
+  assert.deepEqual(carryMonths(S, tx, '2026-12', today).map(m => [m.key, m.own]), [['2026-10', -500], ['2026-09', 1000]]);
+  // an overspent month carries a minus into the next one
+  const tx2 = [salary('2026-11-01'), ex('2026-11-01', 3400), salary('2026-12-01'), ex('2026-12-02', 50)];
+  assert.equal(monthSummary(S, tx2, '2026-12', today).carry, -400);
+  console.log('v3.14.1 carry-over tests passed');
 }
 
 // ---- v3.14.1 fixed salary: plan every month with it, no "estimated" ----

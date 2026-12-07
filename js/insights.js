@@ -131,16 +131,14 @@ export function catBreakdown(settings, tx, key, today = new Date()) {
 }
 
 /**
- * "What is not spent is saved" (an account with autoSave, like a shared home account): the savings fill up by themselves.
- * Every finished month that has records adds what was left at its end (an overspent month takes it back), on top of money
- * moved to the vault by hand. Months with no records at all are skipped: no records is not the same as no spending.
- * Returns { past, months: [{key, left}] } - newest month first.
+ * "כסף נצבר" (settings.carryOver): what each earlier month added to (or took from) the money carried forward.
+ * Returns [{key, own}] newest first - own = the month's own result, without what it got from before.
  */
-export function autoSaved(settings, tx, curKey, today = new Date()) {
+export function carryMonths(settings, tx, curKey, today = new Date()) {
   const keys = new Set();
   for (const t of tx) if (t && t.date && t.kind === 'expense') keys.add(budgetKeyOfTx(t, settings));
-  const months = [...keys].filter(k => k < curKey).sort().reverse().slice(0, 36)
-    .map(k => ({ key: k, left: Math.round(monthSummary(settings, tx, k, today).remaining) }))
-    .filter(m => m.left !== 0);
-  return { past: months.reduce((a, m) => a + m.left, 0), months };
+  return [...keys].filter(k => k < curKey).sort().reverse().slice(0, 12).map(k => {
+    const C = monthSummary(settings, tx, k, today);
+    return { key: k, own: Math.round(C.remaining - (C.carry || 0)) };
+  }).filter(m => m.own !== 0);
 }

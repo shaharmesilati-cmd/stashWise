@@ -916,3 +916,5 @@ button.ms-cell { cursor: pointer; } button.ms-cell small { color: #006AA3; }
 .aside-row:last-child { border-bottom: 0; }
 .seg.wide { display: flex; width: 100%; }
 .seg.wide button { flex: 1; min-height: 44px; }
+.h-carry { display: inline-block; margin-top: 4px; padding: 3px 10px; border-radius: 999px; background: #FFF4D6; color: var(--gold-ink); font-size: .74rem; font-weight: 700; white-space: nowrap; }
+.h-carry.neg { background: var(--orange-soft); color: #A94512; }

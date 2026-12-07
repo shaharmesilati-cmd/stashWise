@@ -167,7 +167,9 @@ function computeMonth(settings, allTx, key, today) {
   const inc = incomeOf(settings, allTx, key), income = inc.income;
   const fixedTotal = sum(fixedNow);
   const savings = savingsAmount(settings, income);
-  const available = income - fixedTotal - savings;
+  // "כסף נצבר" (only in an account that chose it): what the last recorded month ended with joins this month's money
+  const carry = settings.carryOver ? carryIn(settings, allTx, key, today) : 0;
+  const available = income - fixedTotal - savings + carry;
   const spent = sum(variable);
   // money the user locked into the vault this month: it is no longer spendable, but it is not an expense
   const locks = (settings.locks || []).filter(l => l.date && budgetKeyOf(l.date, sd) === key);
@@ -230,10 +232,24 @@ function computeMonth(settings, allTx, key, today) {
   const refunded = sum(back.filter(t => t.amount > 0));
 
   return {
-    key, inPeriod, variable, plannedIncome, actualIncome, income, incomeSource: inc.source, incomeEstimate: inc.estimate, incomeBase: inc.base, cushion: inc.cushion, fixedTotal, savings, available, spent, remaining, locked, locks,
+    key, carry, inPeriod, variable, plannedIncome, actualIncome, income, incomeSource: inc.source, incomeEstimate: inc.estimate, incomeBase: inc.base, cushion: inc.cushion, fixedTotal, savings, available, spent, remaining, locked, locks,
     start, end, total, elapsed, daysLeft, skipDays, tailFrom, tailDays, gapDays, untracked, daily, weekly, expectedByNow, status, isCurrent, projectedEnd,
     byCat, fixedSeen, refunded, refundCount: back.length,
   };
+}
+
+/**
+ * The money a month starts with from before ("כסף נצבר", settings.carryOver only): what the last earlier month with
+ * records ended with - leftover adds, an overspend takes away. It already holds what came into that month from before.
+ * Months with no records at all are skipped (no records is not the same as no spending), and only 36 months back count.
+ */
+export function carryIn(settings, allTx, key, today = new Date()) {
+  let k = key;
+  for (let n = 0; n < 36; n++) {
+    k = shiftKey(k, -1);
+    if (allTx.some(t => t && t.date && t.kind === 'expense' && txKey(t, settings) === k)) return Math.round(monthSummary(settings, allTx, k, today).remaining * 100) / 100;
+  }
+  return 0;
 }
 
 /**
