@@ -30,7 +30,6 @@ export function normalizeSettings(d) {
   s.lastBackup = Number(d.lastBackup) || 0;
   s.byCharge = d.byCharge === true;
   s.fixedSalary = d.fixedSalary === true; // the salary is the same every month: plan with it, no "estimated"
-  s.fullMonth = d.fullMonth === true; // "I recorded everything": days before the first record count like any other day
   s.carryOver = d.carryOver === true; // "כסף נצבר": what a month does not spend joins the next month (this account only)
   s.smooth = d.smooth !== false; // base salary + cushion (on unless turned off)
   s.baseIncome = pos(d.baseIncome); // 0 = automatic (lowest of the last 3 salaries)

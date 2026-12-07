@@ -280,63 +280,64 @@ console.log('v1.2 tests passed');
 // v3.0 - daily money: what you do not spend is saved and adds to the next days
 {
   const { dailyBank, monthSummary } = await import('../js/calc.js');
-  const S = { income: 1200, startDay: 1, savings: { mode: 'fixed', value: 0 }, fixed: [], categories: [], fullMonth: true }; // November: 30 days -> 40 a day
+  const S = { income: 1200, startDay: 1, savings: { mode: 'fixed', value: 0 }, fixed: [], categories: [] }; // November: 30 days -> 40 a day
+  const H = [{ date: '2026-09-01', amount: 1, kind: 'expense' }]; // an old purchase: not a first month
   const at = d => new Date(2026, 10, d, 9);
   const ex = (d, a) => ({ date: `2026-11-${String(d).padStart(2, '0')}`, amount: a, kind: 'expense' });
-  let B = dailyBank(S, [], '2026-11', at(1));
+  let B = dailyBank(S, [...H], '2026-11', at(1));
   assert.deepEqual([B.base, B.daily, B.saved, B.morning, B.tomorrow], [40, 40, 0, 40, 80]);
   // the owner's example: 40 today, nothing spent -> tomorrow 40 + the 40 that was saved
-  B = dailyBank(S, [], '2026-11', at(2));
+  B = dailyBank(S, [...H], '2026-11', at(2));
   assert.deepEqual([B.daily, B.saved, B.morning], [40, 40, 80], 'yesterday\'s 40 was saved');
-  B = dailyBank(S, [], '2026-11', at(5));
+  B = dailyBank(S, [...H], '2026-11', at(5));
   assert.deepEqual([B.saved, B.morning, B.zeroDays], [160, 200, 4]);
   // spent 25 of 40 -> 15 saved
-  B = dailyBank(S, [ex(1, 25)], '2026-11', at(2));
+  B = dailyBank(S, [...H, ex(1, 25)], '2026-11', at(2));
   assert.deepEqual([B.saved, B.morning], [15, 55]);
   // spending today: what is left today, and tomorrow = daily + what is left today
-  B = dailyBank(S, [ex(1, 25), ex(2, 30)], '2026-11', at(2));
+  B = dailyBank(S, [...H, ex(1, 25), ex(2, 30)], '2026-11', at(2));
   assert.deepEqual([B.balance, B.tomorrow, B.tomorrowSaved], [25, 65, 25]);
   // spending more than today's amount takes from saved first
-  B = dailyBank(S, [ex(3, 100)], '2026-11', at(4));
+  B = dailyBank(S, [...H, ex(3, 100)], '2026-11', at(4));
   assert.deepEqual([B.saved, B.daily, B.morning], [20, 40, 60], 'saved 80, the extra 60 came from saved');
   // overspending beyond saved: spread over the days left, never a big minus
-  B = dailyBank(S, [ex(1, 400)], '2026-11', at(2));
+  B = dailyBank(S, [...H, ex(1, 400)], '2026-11', at(2));
   assert.equal(B.saved, 0); assert.equal(B.daily, 27.59, '360 extra / 29 days = 12.41 less a day');
   assert.equal(B.morning, 27.59);
-  assert.ok(Math.abs(B.saved + B.daily * B.daysLeft - monthSummary(S, [ex(1, 400)], '2026-11', at(2)).remaining) < 0.2, 'the sum matches the month');
+  assert.ok(Math.abs(B.saved + B.daily * B.daysLeft - monthSummary(S, [...H, ex(1, 400)], '2026-11', at(2)).remaining) < 0.2, 'the sum matches the month');
   // the owner's -1,500 case: never a big minus while the month still has money
   const S2 = { ...S, income: 9000 }; // 300 a day
-  B = dailyBank(S2, [ex(1, 2600), ex(3, 1200), ex(8, 700)], '2026-11', at(12));
+  B = dailyBank(S2, [...H, ex(1, 2600), ex(3, 1200), ex(8, 700)], '2026-11', at(12));
   assert.ok(B.morning > 0, 'positive while money is left for the month');
-  assert.ok(Math.abs(B.saved + B.daily * B.daysLeft - monthSummary(S2, [ex(1, 2600), ex(3, 1200), ex(8, 700)], '2026-11', at(12)).remaining) < 0.3);
+  assert.ok(Math.abs(B.saved + B.daily * B.daysLeft - monthSummary(S2, [...H, ex(1, 2600), ex(3, 1200), ex(8, 700)], '2026-11', at(12)).remaining) < 0.3);
   // over today's amount shows a small minus for today only, and tomorrow is recalculated
-  B = dailyBank(S, [ex(1, 70)], '2026-11', at(1));
+  B = dailyBank(S, [...H, ex(1, 70)], '2026-11', at(1));
   assert.equal(B.balance, -30); assert.equal(B.tomorrowSaved, 0); assert.ok(B.tomorrow > 0 && B.tomorrow < 40);
   // invariant on every day of a messy month: saved + daily x days left = what was left this morning
   const messy = [ex(1, 10), ex(2, 95), ex(4, 0.5), ex(6, 300), ex(9, 12), ex(10, 180), ex(15, 60)];
   for (let d = 1; d <= 30; d++) {
-    const known = messy.filter(t => +t.date.slice(8) <= d); // what was recorded by that day
+    const known = [...H, ...messy.filter(t => +t.date.slice(8) <= d)]; // what was recorded by that day
     const b = dailyBank(S, known, '2026-11', at(d)), C = monthSummary(S, known, '2026-11', at(d));
     assert.ok(b, 'day ' + d);
     assert.ok(Math.abs(b.saved + b.daily * b.daysLeft - (C.remaining + b.spentToday)) < 0.3, 'day ' + d);
     assert.ok(b.morning > 0, 'day ' + d + ' positive');
   }
   // last day: everything left is today's
-  B = dailyBank(S, [ex(2, 60), ex(3, 20)], '2026-11', at(30));
-  assert.equal(B.balance, monthSummary(S, [ex(2, 60), ex(3, 20)], '2026-11', at(30)).remaining); assert.equal(B.tomorrow, null);
-  assert.equal(dailyBank(S, [], '2026-10', at(4)), null, 'only for the current month');
+  B = dailyBank(S, [...H, ex(2, 60), ex(3, 20)], '2026-11', at(30));
+  assert.equal(B.balance, monthSummary(S, [...H, ex(2, 60), ex(3, 20)], '2026-11', at(30)).remaining); assert.equal(B.tomorrow, null);
+  assert.equal(dailyBank(S, [...H], '2026-10', at(4)), null, 'only for the current month');
   assert.equal(dailyBank({ ...S, income: 0 }, [], '2026-11', at(4)), null);
-  assert.equal(dailyBank(S, [ex(2, 1500)], '2026-11', at(4)), null, 'month overspent: the month view takes over');
+  assert.equal(dailyBank(S, [...H, ex(2, 1500)], '2026-11', at(4)), null, 'month overspent: the month view takes over');
   // refunds and fixed expenses do not touch it
-  B = dailyBank(S, [{ ...ex(1, 500), category: 'refund' }, { ...ex(1, 500), fixedId: 'f1' }], '2026-11', at(2));
+  B = dailyBank(S, [...H, { ...ex(1, 500), category: 'refund' }, { ...ex(1, 500), fixedId: 'f1' }], '2026-11', at(2));
   assert.equal(B.morning, 80);
   // money moved to the vault leaves "saved" (it is not an expense)
   const L = { ...S, locks: [{ date: '2026-11-04', amount: 100 }] };
-  B = dailyBank(L, [], '2026-11', at(4));
+  B = dailyBank(L, [...H], '2026-11', at(4));
   assert.deepEqual([B.saved, B.lockedToday, B.balance], [120, 100, 60]);
-  B = dailyBank(L, [], '2026-11', at(5));
+  B = dailyBank(L, [...H], '2026-11', at(5));
   assert.equal(B.saved, 60);
-  const C = monthSummary(L, [], '2026-11', at(4));
+  const C = monthSummary(L, [...H], '2026-11', at(4));
   assert.equal(C.spent, 0); assert.equal(C.locked, 100); assert.equal(C.remaining, 1100);
   console.log('v3.0 daily money tests passed');
 }
@@ -350,7 +351,7 @@ console.log('v1.2 tests passed');
   assert.equal(Math.round(M.pct * 100), 24);
   assert.equal(bankMilestone(620, 900, 100).reachable, false, 'a milestone the month cannot reach is not promised');
   assert.equal(bankMilestone(-50, 900, 100).prev, 0);
-  const B = dailyBank({ income: 3000, startDay: 1, savings: { mode: 'fixed', value: 0 }, fixed: [], categories: [], fullMonth: true }, [], '2026-11', new Date(2026, 10, 4, 9));
+  const B = dailyBank({ income: 3000, startDay: 1, savings: { mode: 'fixed', value: 0 }, fixed: [], categories: [] }, [{ date: '2026-09-01', amount: 1, kind: 'expense' }], '2026-11', new Date(2026, 10, 4, 9));
   assert.equal(B.maxEnd, 3000, 'without spending, the whole month stays');
   const s = normalizeSettings({ bank: { key: '2026-11', best: 620, hit: [250, 500, 'x'], pledge: '2026-11-10', wins: 2 }, wish: { name: ' אוזניות ', price: '600' } });
   // v3.9: the pledge and the wish were removed (owner's decision), so they are no longer kept in the data
@@ -485,16 +486,17 @@ console.log('v1.2 tests passed');
   const at = d => new Date(2026, 10, d, 9);
   // joins on the 20th with nothing recorded: no "saved" from days he was not here
   let B = dailyBank(S, [], '2026-11', at(20));
-  assert.deepEqual([B.saved, B.morning, B.daily], [0, 100, 100], 'starts with today\'s amount only');
+  // v3.14.2 (owner's decision): the month's money is not lost either - it is spread over the 11 days from today
+  assert.deepEqual([B.saved, B.morning, B.daily], [0, 272.73, 272.73], 'the whole month over the days that count');
   let C = monthSummary(S, [], '2026-11', at(20));
-  assert.equal(C.remaining, 1100, 'left for the month = the 11 days from today'); assert.equal(C.skipDays, 19);
-  // the next day, after not spending: yesterday's 100 is saved
+  assert.equal(C.remaining, 3000, 'nothing recorded = nothing spent'); assert.equal(C.skipDays, 19);
+  // the next day, after spending 30: the rest of yesterday's amount is saved
   B = dailyBank(S, [{ date: '2026-11-20', amount: 30, kind: 'expense' }], '2026-11', at(21));
-  assert.deepEqual([B.saved, B.morning], [70, 170]);
+  assert.deepEqual([B.saved, B.morning], [242.73, 515.45]);
   // he uploads the whole month's card statement: the month counts from its first purchase
   const statement = [{ date: '2026-11-02', amount: 400, kind: 'expense' }, { date: '2026-11-15', amount: 900, kind: 'expense' }];
   C = monthSummary(S, statement, '2026-11', at(20));
-  assert.equal(C.skipDays, 1); assert.equal(C.tailDays, 4, '16-19 not recorded yet'); assert.equal(C.remaining, 3000 - 100 - 400 - 1300);
+  assert.equal(C.skipDays, 1); assert.equal(C.tailDays, 4, '16-19 not recorded yet'); assert.equal(C.remaining, 3000 - 400 - 900);
   // someone with earlier months is never cut
   C = monthSummary(S, [{ date: '2026-10-05', amount: 50, kind: 'expense' }], '2026-11', at(20));
   assert.equal(C.skipDays, 0); assert.equal(C.remaining, 3000);
@@ -536,7 +538,7 @@ console.log('v1.2 tests passed');
   const at = d => new Date(2026, 10, d, 9);
   const shot = [{ date: '2026-11-03', amount: 60, kind: 'expense' }, { date: '2026-11-05', amount: 40, kind: 'expense' }];
   let B = dailyBank(S, shot, '2026-11', at(25));
-  assert.ok(B.saved <= 200, 'only the recorded days 3-5 can be saved, got ' + B.saved);
+  assert.ok(B.saved <= 3 * 3000 / 28 - 100 + 0.01, 'only the recorded days 3-5 can be saved, got ' + B.saved);
   assert.ok(Math.abs(B.saved + B.daily * B.daysLeft - B.remaining) < 1, 'the month still adds up');
   assert.equal(monthSummary(S, shot, '2026-11', at(25)).gapDays, 19);
   // a gap of 1-2 days is normal and still counts as saved
@@ -691,7 +693,7 @@ console.log('v1.2 tests passed');
   for (let d = 20; d <= 28; d += 2) startedNov20.push({ date: `2026-11-${d}`, merchant: 'x', amount: 50, kind: 'expense' });
   const dec = [...startedNov20, inc('2026-12-01', 9300), { date: '2026-12-06', merchant: 'y', amount: 100, kind: 'expense' }];
   const D = monthSummary({ ...base, income: 9300 }, dec, '2026-12', new Date(2026, 11, 10));
-  assert.equal(D.untracked, 0, 'December is not a first month any more'); assert.equal(Math.round(D.remaining), 9200);
+  assert.equal(D.skipDays + D.tailDays, 0, 'December is not a first month any more'); assert.equal(Math.round(D.remaining), 9200);
   // a price that looks like a time is not lost when the row has no other amount
   const d20 = new Date(2026, 10, 20);
   assert.equal(parseStatement('ארומה\n05.11.26 14.30', d20).rows[0].amount, 14.3);
@@ -1103,18 +1105,20 @@ console.log('v1.2 tests passed');
   console.log('v3.14.1 carry-over tests passed');
 }
 
-// ---- v3.14.2 "רשמתי הכל" (fullMonth): the first month's days before the first record count ----
+// ---- v3.14.2 first month: days with no records raise the daily, they are not lost ----
 {
+  const { dailyBank } = await import('../js/calc.js');
   const S = { income: 2200, fixedSalary: true, startDay: 1, savings: { mode: 'percent', value: 0 }, fixed: [{ id: 'f', name: 'שכר דירה', amount: 1230 }], categories: [{ id: 'other' }] };
   const tx = [{ id: 'a', date: '2026-12-07', merchant: 'x', amount: 97, kind: 'expense', category: 'other' }];
-  const today = new Date(2026, 11, 7);
+  const today = new Date(2026, 11, 7, 12);
   const A = monthSummary(S, tx, '2026-12', today);
-  assert.equal(A.available, 970); assert.equal(A.skipDays, 6); assert.equal(Math.round(A.remaining), 685, '6 days with no records are not counted');
-  const F = monthSummary({ ...S, fullMonth: true }, tx, '2026-12', today);
-  assert.equal(F.untracked, 0); assert.equal(Math.round(F.remaining), 873, 'with "I recorded everything" the whole month counts');
-  const { normalizeSettings } = await import('../js/store.js');
-  assert.equal(normalizeSettings({ fullMonth: true }).fullMonth, true, 'the choice is kept');
-  console.log('v3.14.2 full month tests passed');
+  assert.equal(A.available, 970); assert.equal(A.skipDays, 6);
+  assert.equal(A.remaining, 873, 'the whole month\'s money is there: 970 - 97');
+  const B = dailyBank(S, tx, '2026-12', today);
+  assert.ok(Math.abs(B.daily - 970 / 25) < 0.01, 'the 6 days before the first record give their share to the 25 days from the 7th');
+  assert.equal(B.saved, 0, 'no fake "saved" for days nobody recorded');
+  assert.ok(Math.abs(B.saved + B.daily * B.daysLeft - (B.remaining + B.spentToday)) < 0.05, 'saved + daily x days left = what was left this morning');
+  console.log('v3.14.2 first month tests passed');
 }
 
 // ---- v3.14.1 fixed salary: plan every month with it, no "estimated" ----

@@ -20,12 +20,10 @@ function summaryHTML() {
     ${!C.income ? `<div class="unalloc">${ic('info')} חסרה משכורת</div>`
       : C.available <= 0 ? `<div class="unalloc bad">ההוצאות הקבועות והחיסכון גבוהים מההכנסה. אין סכום פנוי להוצאות.</div>` : ''}`;
 }
-/** When this month has less to spend than "פנוי להוצאות" (days with no records, money moved to savings), say how much and why. */
+/** When money was moved to savings this month, there is less to spend than "פנוי להוצאות": say how much. */
 function monthNote(C) {
-  if (!C.isCurrent || C.available <= 0 || C.untracked + C.locked < 1) return '';
-  const days = C.untracked >= 1 ? C.skipDays + C.tailDays : 0, left = C.available - C.untracked - C.locked;
-  const why = [days && `${days} ימים בלי רישומים לא נספרים`, C.locked >= 1 && `${money(C.locked)} הועברו לחיסכון`].filter(Boolean).join(' · ');
-  return `<div class="unalloc month-note">${ic('calendar')}<span><span>החודש: <b>${money(left)}</b> להוצאות</span><small>${why}</small></span>${days ? '<button class="btn small" id="bd-full" type="button">רשמתי הכל</button>' : ''}</div>`;
+  if (!C.isCurrent || C.available <= 0 || C.locked < 1) return '';
+  return `<div class="unalloc month-note">${ic('piggy')}<span><span>החודש: <b>${money(C.available - C.locked)}</b> להוצאות</span><small>${money(C.locked)} הועברו לחיסכון</small></span></div>`;
 }
 function savingsLine() {
   const C = monthSummary(state.settings, state.tx, nowKey());
@@ -141,10 +139,6 @@ function wire(el) {
   $('#bd-bc', el).onchange = e => { S.byCharge = e.target.value === '1'; persist(); changed('month'); toast(S.byCharge ? 'מעכשיו קנייה באשראי נספרת בחודש שבו הכסף יורד מהחשבון.' : 'מעכשיו קנייה נספרת בחודש שבו קנית.'); };
   $('#bd-sd', el).onchange = e => { S.startDay = +e.target.value; state.ui.curKey = budgetKeyOf(isoOf(new Date()), S.startDay); persist(); changed('month'); };
   $('#sv-v', el).oninput = e => { const v = Math.max(0, num(e.target.value)); S.savings.value = S.savings.mode === 'percent' ? Math.min(100, v) : v; save(); };
-  el.onclick = e => {
-    if (!e.target.closest('#bd-full')) return;
-    S.fullMonth = true; persist(); changed('month'); summaries(); toast('מעכשיו כל החודש נספר');
-  };
   $$('[data-auto]', el).forEach(b => b.onclick = () => {
     const on = b.dataset.auto === '1'; if (on === !!S.carryOver) return;
     S.carryOver = on; persist(); changed('settings'); render(el);

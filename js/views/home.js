@@ -60,7 +60,7 @@ export function render(el) {
     </section>`);
     if (state.tx.length) parts.push(nextStep(S, C, key, B)); // a brand-new user already has the two steps above
     // the month and the savings, side by side
-    const pool = C.available - C.locked - C.untracked; // the month's spending money (without what went to savings)
+    const pool = C.available - C.locked; // the month's spending money (without what went to savings)
     const monthPct = pool > 0 ? Math.max(0, Math.min(1, C.remaining / pool)) : 0, timePct = C.daysLeft / C.total;
     parts.push(`<section class="duo">
       <button type="button" class="mtile month-tile" id="month-math" aria-label="נשאר עד סוף החודש ${fmt0(C.remaining)} שקלים, ${C.daysLeft} ימים. לחיצה מראה את החישוב">
@@ -204,7 +204,6 @@ function openWhy(B, C) {
     <p class="why-note good">${ic('coins')}מה שלא יוצא היום עובר למחר.</p>
     <p class="why-note soft">${ic('hand-coins')}${C.incomeBase ? `משכורת לתכנון ${money(C.income)} · בכרית ${money(C.cushion || 0)}` : `לפי ${C.incomeSource === 'actual' ? 'המשכורת שנכנסה' : C.incomeSource === 'estimate' ? 'משכורת משוערת' : 'המשכורת הרגילה'}: ${money(C.income)}`}</p>
     ${C.carry ? `<p class="why-note ${C.carry > 0 ? 'good' : ''}">${ic('coins')}${C.carry > 0 ? `כולל ${money(C.carry)} שנצבר מחודשים קודמים.` : `פחות ${money(-C.carry)} שחרגו בחודש הקודם.`}</p>` : ''}
-    ${C.untracked > 0 ? `<p class="why-note soft">${ic('calendar')}החודש הראשון נספר מהיום שבו התחלת לרשום.</p>` : ''}
     ${B.daily < B.base - 0.5 ? `<p class="why-note">${ic('info')}הוצאת יותר ממה שחסכת, אז היומי ירד מ-${money(B.base)} ל-${money(B.daily)} עד סוף החודש.</p>` : ''}
     <div class="bk-days">${days.map((d, i) => {
       const today = i === days.length - 1, cls = !d.spent ? 'zero' : d.left >= 0 ? 'under' : 'over';
@@ -455,7 +454,6 @@ function wire(el, cats) {
 /** The label says only what is really in the number (no "חיסכון" when nothing is saved). */
 function asideLabel(C) {
   const p = [C.fixedTotal > 0 && 'קבוע', (C.savings > 0 || C.locked > 0) && 'חיסכון'].filter(Boolean);
-  if (C.untracked > 0) return p.length ? 'בצד' : 'לפני שהתחלת';
   return p.length ? p.join('+') : 'קבוע+חיסכון';
 }
 /** How much money there really is this month: one column, top to bottom, ending in what is left. */
@@ -465,21 +463,18 @@ function openAside() {
     [C.incomeSource === 'estimate' ? 'משכורת (משוערת)' : 'נכנס', C.income, true],
     [carry < 0 ? 'חריגה מהחודש הקודם' : 'כסף נצבר', carry],
     ['הוצאות קבועות', -C.fixedTotal], ['חיסכון חודשי', -C.savings], ['הועבר לחיסכון', -C.locked],
-    ['ימים בלי רישומים', -C.untracked], ['הוצאות החודש', -C.spent, true],
+    ['הוצאות החודש', -C.spent, true],
   ].filter(r => r[2] || Math.abs(r[1]) >= 1);
   const line = ([l, v]) => `<div class="aside-row"><span>${l}</span><b class="num">${v < 0 ? '−' : ''}${money(Math.abs(v))}</b></div>`;
   openSheet('כמה כסף יש החודש', `<div class="aside-rows">${rows.map(line).join('')}
       <div class="aside-row total ${C.remaining < 0 ? 'bad' : ''}"><span>${C.remaining < 0 ? 'חריגה' : 'נשאר'}</span><b class="num">${money(Math.abs(C.remaining))}</b></div></div>
     ${C.isCurrent && C.daysLeft > 0 && C.remaining > 0 ? `<p class="muted am-day">${money(C.remaining / C.daysLeft)} ליום, ל-${C.daysLeft} הימים שנשארו</p>` : ''}
-    ${C.untracked >= 1 ? `<p class="hint">${ic('calendar')} ימים בחודש הראשון שאין עליהם רישומים לא נספרים. רשמת הכל? אפשר לספור את כל החודש.</p>
-      <button class="btn wide primary" id="as-full" type="button">${ic('check')}רשמתי הכל</button>` : ''}
     <a class="btn wide" href="#budget">${ic('sliders')}לשינוי בתקציב</a>`, (sh, close) => {
     sh.querySelector('a').onclick = () => close();
-    const f = $('#as-full', sh); if (f) f.onclick = () => { S.fullMonth = true; persist(); close(); changed('month'); toast('מעכשיו כל החודש נספר'); };
   });
 }
 function monthStrip(C, key) {
-  const aside = C.fixedTotal + C.savings + C.locked + C.untracked, over = C.remaining < 0;
+  const aside = C.fixedTotal + C.savings + C.locked, over = C.remaining < 0;
   const guess = C.incomeSource !== 'actual' && C.incomeSource !== 'fixed';
   return `<section class="mstrip" aria-label="החודש במספרים">
     <button type="button" class="ms-cell" data-salary="${key}"><small>${C.carry ? 'נכנס+נצבר' : 'נכנס'}</small><b class="num">${money(C.income + (C.carry || 0))}</b>${guess ? '<em>משוער</em>' : ''}</button>
