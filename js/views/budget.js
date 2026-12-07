@@ -15,9 +15,17 @@ function summaryHTML() {
       <div class="stat"><span>קבועות</span><b>${money(C.fixedTotal)}</b></div>
       <div class="stat"><span>חיסכון</span><b>${money(C.savings)}</b></div>
       <div class="stat hl"><span>פנוי להוצאות</span><b>${money(C.available)}</b></div></div>
+    ${monthNote(C)}
     ${C.incomeBase ? `<div class="unalloc ok">${ic('coins')} בכרית ${money(C.cushion || 0)}<span class="muted"> · עד ${money(C.incomeBase)}</span></div>` : ''}
     ${!C.income ? `<div class="unalloc">${ic('info')} חסרה משכורת</div>`
       : C.available <= 0 ? `<div class="unalloc bad">ההוצאות הקבועות והחיסכון גבוהים מההכנסה. אין סכום פנוי להוצאות.</div>` : ''}`;
+}
+/** When this month has less to spend than "פנוי להוצאות" (days with no records, money moved to savings), say how much and why. */
+function monthNote(C) {
+  if (!C.isCurrent || C.available <= 0 || C.untracked + C.locked < 1) return '';
+  const days = C.untracked >= 1 ? C.skipDays + C.tailDays : 0, left = C.available - C.untracked - C.locked;
+  const why = [days && `${days} ימים בלי רישומים לא נספרים`, C.locked >= 1 && `${money(C.locked)} הועברו לחיסכון`].filter(Boolean).join(' · ');
+  return `<div class="unalloc month-note">${ic('calendar')}<span><span>החודש: <b>${money(left)}</b> להוצאות</span><small>${why}</small></span>${days ? '<button class="btn small" id="bd-full" type="button">רשמתי הכל</button>' : ''}</div>`;
 }
 function savingsLine() {
   const C = monthSummary(state.settings, state.tx, nowKey());
@@ -48,7 +56,10 @@ export function render(el) {
         <option value="0" ${S.byCharge ? '' : 'selected'}>בחודש שבו קניתי</option>
         <option value="1" ${S.byCharge ? 'selected' : ''}>בחודש שבו האשראי יורד (תזרים)</option></select></div>
     </div>
-    <div id="bd-sum">${summaryHTML()}</div></section>
+    <div id="bd-sum">${summaryHTML()}</div>
+    <div class="field carry-field"><span class="lbl" id="sv-auto-l">מה שנשאר בסוף החודש</span><div class="seg wide" role="group" aria-labelledby="sv-auto-l">
+      <button type="button" data-auto="0" class="${S.carryOver ? '' : 'on'}" aria-pressed="${!S.carryOver}">מעביר לחיסכון</button><button type="button" data-auto="1" class="${S.carryOver ? 'on' : ''}" aria-pressed="${!!S.carryOver}">כסף נצבר</button></div>
+      <small class="muted">${S.carryOver ? 'מצטרף לחודש הבא ומעלה את היומי' : 'מעבירים לחיסכון בלחיצה, מהמסך הראשי'}</small></div></section>
 
   <section class="card"><div class="card-h"><h2>${ic('calendar')} משכורת לפי חודש</h2></div>
     <div class="sal-list">${Array.from({ length: 12 }, (_, i) => shiftKey(nowKey(), -i)).map(k => { const v = monthSalary(k), w = shiftKey(k, -1); return `<div class="sal-row">
@@ -65,8 +76,6 @@ export function render(el) {
 
   <section class="card"><div class="card-h"><h2>${ic('piggy')} חיסכון</h2>
       <div class="seg" role="group" aria-label="סוג החיסכון"><button type="button" data-svm="percent" class="${S.savings.mode === 'percent' ? 'on' : ''}">אחוז</button><button type="button" data-svm="fixed" class="${S.savings.mode === 'fixed' ? 'on' : ''}">סכום</button></div></div>
-    <div class="field"><span class="lbl" id="sv-auto-l">מה שלא יוצא</span><div class="seg wide" role="group" aria-labelledby="sv-auto-l">
-      <button type="button" data-auto="0" class="${S.carryOver ? '' : 'on'}" aria-pressed="${!S.carryOver}">מעביר בעצמי</button><button type="button" data-auto="1" class="${S.carryOver ? 'on' : ''}" aria-pressed="${!!S.carryOver}">כסף נצבר</button></div></div>
     <div class="field"><label for="sv-v">${S.savings.mode === 'percent' ? 'אחוז מההכנסה לחיסכון' : 'סכום לחיסכון בכל חודש (₪)'}</label><input id="sv-v" type="number" inputmode="decimal" value="${S.savings.value || ''}"></div>
     <p id="sv-line" class="sv-line">${savingsLine()}</p>
     <div class="elist">${S.goals.map(g => { const p = g.target ? Math.min(100, g.saved / g.target * 100) : 0; const months = g.monthly && g.target > g.saved ? Math.ceil((g.target - g.saved) / g.monthly) : 0; return `<div class="goal">
@@ -132,6 +141,10 @@ function wire(el) {
   $('#bd-bc', el).onchange = e => { S.byCharge = e.target.value === '1'; persist(); changed('month'); toast(S.byCharge ? 'מעכשיו קנייה באשראי נספרת בחודש שבו הכסף יורד מהחשבון.' : 'מעכשיו קנייה נספרת בחודש שבו קנית.'); };
   $('#bd-sd', el).onchange = e => { S.startDay = +e.target.value; state.ui.curKey = budgetKeyOf(isoOf(new Date()), S.startDay); persist(); changed('month'); };
   $('#sv-v', el).oninput = e => { const v = Math.max(0, num(e.target.value)); S.savings.value = S.savings.mode === 'percent' ? Math.min(100, v) : v; save(); };
+  el.onclick = e => {
+    if (!e.target.closest('#bd-full')) return;
+    S.fullMonth = true; persist(); changed('month'); summaries(); toast('מעכשיו כל החודש נספר');
+  };
   $$('[data-auto]', el).forEach(b => b.onclick = () => {
     const on = b.dataset.auto === '1'; if (on === !!S.carryOver) return;
     S.carryOver = on; persist(); changed('settings'); render(el);

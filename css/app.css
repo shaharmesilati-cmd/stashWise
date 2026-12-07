@@ -918,3 +918,22 @@ button.ms-cell { cursor: pointer; } button.ms-cell small { color: #006AA3; }
 .seg.wide button { flex: 1; min-height: 44px; }
 .h-carry { display: inline-block; margin-top: 4px; padding: 3px 10px; border-radius: 999px; background: #FFF4D6; color: var(--gold-ink); font-size: .74rem; font-weight: 700; white-space: nowrap; }
 .h-carry.neg { background: var(--orange-soft); color: #A94512; }
+
+/* v3.14.2 - the logo on the home screen of a phone: small, centred, a glassy app tile and a soft gradient word */
+.h-brand { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 2px 0 -4px; direction: ltr; font-weight: 800; font-size: 1.08rem; letter-spacing: -.01em; }
+.h-brand > span:last-child { background: linear-gradient(120deg, #1F5FD6, #13865A); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.h-brand .logo { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, #3D7BFA, #22B573);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.55), inset 0 -1px 0 rgba(0,0,0,.08), 0 4px 12px rgba(61,123,250,.28); }
+.h-brand .logo .ic { width: 1.05rem; height: 1.05rem; }
+@media (min-width: 481px) { .h-brand { display: none; } }
+/* the month math sheet */
+.aside-row.total { border-top: 1.5px solid var(--ink); margin-top: 4px; padding-top: 10px; font-weight: 800; font-size: 1.08rem; }
+.aside-row.total b { color: var(--good); }
+.aside-row.total.bad b { color: var(--warn, #B45309); }
+.am-day { text-align: center; margin: 6px 0 0; }
+/* budget: the month line and the carry choice */
+.month-note { flex-wrap: nowrap; }
+.month-note > span { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.month-note small { color: var(--muted); font-size: .78rem; }
+.carry-field { margin-top: 14px; }
+.carry-field > small { display: block; margin-top: 6px; }

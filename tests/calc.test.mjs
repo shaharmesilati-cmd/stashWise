@@ -1103,6 +1103,20 @@ console.log('v1.2 tests passed');
   console.log('v3.14.1 carry-over tests passed');
 }
 
+// ---- v3.14.2 "רשמתי הכל" (fullMonth): the first month's days before the first record count ----
+{
+  const S = { income: 2200, fixedSalary: true, startDay: 1, savings: { mode: 'percent', value: 0 }, fixed: [{ id: 'f', name: 'שכר דירה', amount: 1230 }], categories: [{ id: 'other' }] };
+  const tx = [{ id: 'a', date: '2026-12-07', merchant: 'x', amount: 97, kind: 'expense', category: 'other' }];
+  const today = new Date(2026, 11, 7);
+  const A = monthSummary(S, tx, '2026-12', today);
+  assert.equal(A.available, 970); assert.equal(A.skipDays, 6); assert.equal(Math.round(A.remaining), 685, '6 days with no records are not counted');
+  const F = monthSummary({ ...S, fullMonth: true }, tx, '2026-12', today);
+  assert.equal(F.untracked, 0); assert.equal(Math.round(F.remaining), 873, 'with "I recorded everything" the whole month counts');
+  const { normalizeSettings } = await import('../js/store.js');
+  assert.equal(normalizeSettings({ fullMonth: true }).fullMonth, true, 'the choice is kept');
+  console.log('v3.14.2 full month tests passed');
+}
+
 // ---- v3.14.1 fixed salary: plan every month with it, no "estimated" ----
 {
   const S0 = { income: 10000, startDay: 1, savings: { mode: 'percent', value: 0 }, fixed: [], categories: [{ id: 'other' }], smooth: true };

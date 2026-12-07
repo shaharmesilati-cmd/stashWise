@@ -58,16 +58,15 @@ export function render(el) {
         // one calm line, no sums: what was saved and what went out today. The full calculation is behind the "?".
         : `${B.saved >= 1 ? `<span class="hp gold">${money(B.saved)} שחסכת</span>` : ''}${B.spentToday > 0 ? `<span class="hp">יצאו היום ${money(B.spentToday)}</span>` : ''}`}</div>
     </section>`);
-    parts.push(monthStrip(C, key));
     if (state.tx.length) parts.push(nextStep(S, C, key, B)); // a brand-new user already has the two steps above
     // the month and the savings, side by side
     const pool = C.available - C.locked - C.untracked; // the month's spending money (without what went to savings)
     const monthPct = pool > 0 ? Math.max(0, Math.min(1, C.remaining / pool)) : 0, timePct = C.daysLeft / C.total;
     parts.push(`<section class="duo">
-      <a class="mtile month-tile" href="#expenses" aria-label="נשאר עד סוף החודש ${fmt0(C.remaining)} שקלים, ${C.daysLeft} ימים">
-        <span class="t-lbl">נשאר עד סוף החודש</span><b class="t-big num">${money(C.remaining)}</b>
+      <button type="button" class="mtile month-tile" id="month-math" aria-label="נשאר עד סוף החודש ${fmt0(C.remaining)} שקלים, ${C.daysLeft} ימים. לחיצה מראה את החישוב">
+        <span class="t-lbl">נשאר החודש</span><b class="t-big num">${money(C.remaining)}</b>
         <span class="t-bar" title="כסף מול זמן"><i style="width:${(monthPct * 100).toFixed(1)}%"></i><em style="inset-inline-start:${((1 - timePct) * 100).toFixed(1)}%"></em></span>
-        <span class="t-sub">${C.daysLeft === 1 ? 'יום אחרון' : `${C.daysLeft} ימים`}${C.incomeSource === 'estimate' ? ' · משכורת משוערת' : C.untracked > 0 ? ' · חודש ראשון' : ''}</span></a>
+        <span class="t-sub">${C.daysLeft === 1 ? 'יום אחרון' : `${C.daysLeft} ימים`}${C.incomeSource === 'estimate' ? ' · משכורת משוערת' : ''}</span></button>
       <button type="button" class="mtile save-tile${inVault > 0 ? '' : ' empty'}" id="piggy" aria-label="${carryMode ? 'כסף נצבר' : 'בחיסכון'} ${fmt0(inVault)} שקלים">
         <span class="coins" id="piggy-anim" aria-hidden="true" data-fill="${coinFill(Math.max(0, inVault), B.base * 2).toFixed(3)}"></span>
         <span class="t-lbl">${carryMode ? 'כסף נצבר' : 'בחיסכון'}</span><b class="t-big num" id="saved-n" data-count="${Math.round(Math.abs(inVault))}">${inVault < 0 ? '−' : ''}${money(Math.abs(inVault))}</b>
@@ -112,7 +111,7 @@ export function render(el) {
 
   parts.push(`<button class="analysis-btn" id="analysis" type="button">${ic('sparkle')}<span><b>ניתוח החודש</b></span>${ic('caret-left')}</button>`);
 
-  el.innerHTML = parts.join('');
+  el.innerHTML = `<div class="h-brand" aria-hidden="true"><span class="logo">${ic('wallet')}</span><span>Stashwise</span></div>` + parts.join('');
   wireWelcome(el);
   wire(el, cats);
   wireBank(el, B, C);
@@ -257,8 +256,10 @@ function openVault(B, C) {
       <div class="ms-row soft"><span>ליום בלי הוצאות</span><b class="num">+${money(B.daily)}</b></div></div>` : ''}
     ${can >= 10 ? `<button class="btn gold wide" id="vs-lock" type="button">${ic('lock-key')}להעביר ${money(can)} לחיסכון</button>
       <p class="hint">הכסף יוצא מהיומי. כדאי להעביר אותו גם בבנק.</p>` : ''}
+    <button class="btn wide ghost" id="vs-carry" type="button">${ic('coins')}שמה שנשאר יצטבר לחודש הבא</button>
     ${(S.locks || []).length ? `<div class="vl-list">${S.locks.slice(-4).reverse().map(l => `<div class="vl-row"><span>${shortDate(l.date)}</span><b class="num">₪${fmt0(l.amount)}</b><button class="btn small ghost" type="button" data-unlock="${esc(l.id)}">${budgetKeyOf(l.date, S.startDay || 1) === state.ui.curKey ? 'החזרה ליומי' : 'ביטול'}</button></div>`).join('')}</div>` : ''}`, (sh, close) => {
     coins($('#vs-coins', sh), coinFill(total, B ? B.base * 2 : 1), 0);
+    $('#vs-carry', sh).onclick = () => { S.carryOver = true; persist(); close(); changed('settings'); toast('מעכשיו מה שנשאר בסוף החודש מצטרף לחודש הבא'); };
     const lk = $('#vs-lock', sh);
     if (lk) lk.onclick = () => {
       const id = 'l' + Date.now().toString(36);
@@ -378,7 +379,7 @@ function nextStep(S, C, key, B) {
   const I = monthInsights(S, state.tx, key);
   const good = B && B.balance < 0 ? null : I.list.find(x => x.tone === 'good' || x.tone === 'tip'); // never upbeat on a bad day
   if (good) return `<section class="card next goodc"><div class="nx-h"><span class="nx-ic">${ic(good.icon)}</span><b>${good.tone === 'tip' ? 'רעיון לחיסכון' : 'יפה מאוד'}</b></div><p>${esc(good.text)}</p></section>`;
-  return `<section class="card next goodc"><div class="nx-h"><span class="nx-ic">${ic('check')}</span><b>הכל מסודר</b></div></section>`;
+  return '';
 }
 
 function classify(id, catId, skipped = false) {
@@ -444,6 +445,7 @@ function wire(el, cats) {
   };
   $('#analysis', el).onclick = openAnalysis;
   const asideBtn = $('#ms-aside', el); if (asideBtn) asideBtn.onclick = openAside;
+  const mm = $('#month-math', el); if (mm) mm.onclick = openAside;
 }
 
 /**
@@ -456,13 +458,25 @@ function asideLabel(C) {
   if (C.untracked > 0) return p.length ? 'בצד' : 'לפני שהתחלת';
   return p.length ? p.join('+') : 'קבוע+חיסכון';
 }
-/** What makes up the "set aside" number, one short line each. */
+/** How much money there really is this month: one column, top to bottom, ending in what is left. */
 function openAside() {
-  const C = monthSummary(state.settings, state.tx, state.ui.curKey);
-  const rows = [['הוצאות קבועות', C.fixedTotal], ['חיסכון חודשי', C.savings], ['הועבר לחיסכון', C.locked], ['ימים לפני שהתחלת לרשום', C.untracked]].filter(r => r[1] >= 1);
-  openSheet('מה בצד החודש', `${rows.length ? `<div class="aside-rows">${rows.map(([l, v]) => `<div class="aside-row"><span>${l}</span><b class="num">${money(v)}</b></div>`).join('')}</div>` : '<p class="muted">אין כלום בצד החודש.</p>'}
-    ${C.untracked >= 1 ? `<p class="hint">${ic('calendar')} בחודש הראשון, ימים שלפני שהתחלת לרשום לא נספרים כחיסכון ולא כהוצאה.</p>` : ''}
-    <a class="btn wide" href="#budget">${ic('sliders')}לשינוי בתקציב</a>`, (sh, close) => { sh.querySelector('a').onclick = () => close(); });
+  const S = state.settings, C = monthSummary(S, state.tx, state.ui.curKey), carry = C.carry || 0;
+  const rows = [
+    [C.incomeSource === 'estimate' ? 'משכורת (משוערת)' : 'נכנס', C.income, true],
+    [carry < 0 ? 'חריגה מהחודש הקודם' : 'כסף נצבר', carry],
+    ['הוצאות קבועות', -C.fixedTotal], ['חיסכון חודשי', -C.savings], ['הועבר לחיסכון', -C.locked],
+    ['ימים בלי רישומים', -C.untracked], ['הוצאות החודש', -C.spent, true],
+  ].filter(r => r[2] || Math.abs(r[1]) >= 1);
+  const line = ([l, v]) => `<div class="aside-row"><span>${l}</span><b class="num">${v < 0 ? '−' : ''}${money(Math.abs(v))}</b></div>`;
+  openSheet('כמה כסף יש החודש', `<div class="aside-rows">${rows.map(line).join('')}
+      <div class="aside-row total ${C.remaining < 0 ? 'bad' : ''}"><span>${C.remaining < 0 ? 'חריגה' : 'נשאר'}</span><b class="num">${money(Math.abs(C.remaining))}</b></div></div>
+    ${C.isCurrent && C.daysLeft > 0 && C.remaining > 0 ? `<p class="muted am-day">${money(C.remaining / C.daysLeft)} ליום, ל-${C.daysLeft} הימים שנשארו</p>` : ''}
+    ${C.untracked >= 1 ? `<p class="hint">${ic('calendar')} ימים בחודש הראשון שאין עליהם רישומים לא נספרים. רשמת הכל? אפשר לספור את כל החודש.</p>
+      <button class="btn wide primary" id="as-full" type="button">${ic('check')}רשמתי הכל</button>` : ''}
+    <a class="btn wide" href="#budget">${ic('sliders')}לשינוי בתקציב</a>`, (sh, close) => {
+    sh.querySelector('a').onclick = () => close();
+    const f = $('#as-full', sh); if (f) f.onclick = () => { S.fullMonth = true; persist(); close(); changed('month'); toast('מעכשיו כל החודש נספר'); };
+  });
 }
 function monthStrip(C, key) {
   const aside = C.fixedTotal + C.savings + C.locked + C.untracked, over = C.remaining < 0;
