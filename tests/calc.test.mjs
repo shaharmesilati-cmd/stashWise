@@ -989,3 +989,91 @@ console.log('v1.2 tests passed');
   assert.equal(repairDate('1530.00 ארומה ₪', today), '1530.00 ארומה ₪');
   console.log('v3.13 Isracard app screenshot tests passed');
 }
+
+// ---- v3.14 shared accounts: three-way join and the locked box ----
+{
+  const { mergeData, pick, sameShared } = await import('../js/merge.js');
+  const { syncOnce, newRoom, inviteOf, parseInvite, seal, open } = await import('../js/sync.js');
+  const t = (id, amount, extra = {}) => ({ id, date: '2026-12-01', merchant: 'm' + id, amount, kind: 'expense', category: 'other', ...extra });
+  const base = { settings: { income: 10000, rules: { a: 'super' }, goals: [{ id: 'g1', saved: 0 }], autoLockMin: 5 }, tx: [t('1', 10), t('2', 20), t('3', 30)] };
+  const mine = { settings: { income: 10000, rules: { a: 'super', b: 'food' }, goals: [{ id: 'g1', saved: 100 }], autoLockMin: 1 }, tx: [t('1', 11), t('2', 20), t('4', 40)] }; // edit 1, delete 3, add 4
+  const hers = { settings: { income: 12000, rules: { a: 'fun' }, goals: [{ id: 'g1', saved: 0 }, { id: 'g2', saved: 5 }], autoLockMin: 30 }, tx: [t('1', 10), t('3', 33), t('5', 50)] }; // delete 2, edit 3, add 5
+  const m = mergeData(base, mine, hers);
+  const byId = Object.fromEntries(m.tx.map(x => [x.id, x.amount]));
+  assert.deepEqual(byId, { '1': 11, '3': 33, '4': 40, '5': 50 }, 'my edit + her edit + both adds; her delete of 2 counts; my delete of 3 loses to her edit');
+  assert.equal(m.settings.income, 12000, 'only she changed the income');
+  assert.deepEqual(m.settings.rules, { a: 'fun', b: 'food' }, 'learned shops join');
+  assert.deepEqual(m.settings.goals, [{ id: 'g1', saved: 100 }, { id: 'g2', saved: 5 }]);
+  assert.equal(m.settings.autoLockMin, 1, "one phone's lock timer never comes from the other");
+  assert.equal(pick(1, 2, 3), 2, 'a real clash keeps this phone');
+  // first join (no base): nothing is lost from either side, and an empty new account takes everything
+  assert.equal(mergeData(null, mine, hers).tx.length, 5);
+  assert.deepEqual(mergeData(null, null, hers).settings, { ...hers.settings, autoLockMin: undefined } && Object.fromEntries(Object.entries(hers.settings).filter(([k]) => k !== 'autoLockMin')));
+  assert.ok(sameShared({ settings: { a: 1, autoLockMin: 1 }, tx: [] }, { settings: { a: 1, autoLockMin: 30 }, tx: [] }));
+
+  // invite codes
+  const r = newRoom(), code = inviteOf(r);
+  assert.deepEqual(parseInvite(`הזמנה לחשבון "דירה"\nמדביקים\n${code}\n`), r, 'the code is found inside a whole message');
+  assert.equal(parseInvite('SW1-abc'), null);
+  // the box opens only with its own key, and only for its own id
+  const blob = await seal(r, { data: { x: 1 } });
+  assert.ok(!blob.includes('"x"'), 'the server sees no data');
+  assert.deepEqual(await open(r, blob), { data: { x: 1 } });
+  await assert.rejects(open({ ...newRoom(), room: r.room }, blob), 'another key cannot open it');
+  await assert.rejects(open({ ...r, room: newRoom().room }, blob), 'a box moved to another id does not open');
+
+  // two phones and a fake server, including a write race
+  const store = new Map();
+  const srv = {
+    async get(id) { return store.get(id) ? { ...store.get(id) } : null; },
+    async put(id, secret, ver, b) {
+      const cur = store.get(id);
+      if (ver === 0) { if (cur) return -1; store.set(id, { ver: 1, blob: b, secret }); return 1; }
+      if (!cur || cur.secret !== secret || cur.ver !== ver) return -1;
+      store.set(id, { ver: ver + 1, blob: b, secret }); return ver + 1;
+    },
+  };
+  const phone = data => { const p = { data, base: null }; p.io = o => ({ ...o, meta: { name: 'דירה', icon: 'house-line' }, local: async () => p.data, base: async () => p.base, save: async d => { p.data = d; }, saveBase: async d => { p.base = JSON.parse(JSON.stringify(d)); } }); return p; };
+  const A = phone({ v: 1, settings: { income: 9000 }, tx: [t('a1', 100)] });
+  const B = phone(null);
+  await syncOnce(r, A.io({}), srv);                         // A creates the box
+  const jb = await syncOnce(r, B.io({ joining: true }), srv); // B joins
+  assert.equal(jb.meta.name, 'דירה');
+  assert.deepEqual(B.data.tx.map(x => x.id), ['a1']); assert.equal(B.data.settings.income, 9000);
+  A.data = { ...A.data, tx: [...A.data.tx, t('a2', 5)] };
+  B.data = { ...B.data, tx: [...B.data.tx.filter(x => x.id !== 'a1'), t('b1', 7)] };
+  // B writes between A's read and A's write: A must read again and join again
+  const realPut = srv.put; let raced = false;
+  srv.put = async (...args) => { if (!raced) { raced = true; await syncOnce(r, B.io({ hadRemote: true }), { get: srv.get, put: realPut }); } return realPut(...args); };
+  await syncOnce(r, A.io({ hadRemote: true }), srv); srv.put = realPut;
+  await syncOnce(r, B.io({ hadRemote: true }), srv);
+  const ids = p => p.data.tx.map(x => x.id).sort().join();
+  assert.equal(ids(A), 'a2,b1', 'A: B deleted a1 and added b1, A added a2');
+  assert.equal(ids(B), ids(A), 'both phones end the same');
+  // a wrong write code cannot overwrite the box
+  assert.equal(await srv.put(r.room, 'wrong', store.get(r.room).ver, 'x'), -1);
+  // the other phone stopped sharing: nothing here is deleted
+  store.clear();
+  assert.deepEqual(await syncOnce(r, A.io({ hadRemote: true }), srv), { gone: true });
+  assert.equal(ids(A), 'a2,b1');
+  assert.deepEqual(await syncOnce(newRoom(), B.io({ joining: true }), srv), { gone: true }, 'a code with no box');
+  // red team fixes: an old box is never used to delete; a newer app version's box is not joined
+  const R2 = newRoom(); store.clear();
+  const C = phone({ v: 1, settings: {}, tx: [t('c1', 1)] });
+  await syncOnce(R2, C.io({}), srv);
+  const oldBlob = store.get(R2.room).blob;
+  C.data = { ...C.data, tx: [...C.data.tx, t('c2', 2)] }; await syncOnce(R2, C.io({ hadRemote: true }), srv);
+  store.set(R2.room, { ...store.get(R2.room), blob: oldBlob }); // the server goes back in time
+  await assert.rejects(syncOnce(R2, C.io({ hadRemote: true }), srv), e => e.code === 'old');
+  assert.equal(ids(C), 'c1,c2', 'nothing deleted by an old box');
+  store.set(R2.room, { ...store.get(R2.room), blob: await seal(R2, { fmt: 99, n: 50, data: {} }) });
+  await assert.rejects(syncOnce(R2, C.io({ hadRemote: true }), srv), e => e.code === 'update');
+  // a refused write is not retried as a clash
+  store.clear(); await syncOnce(R2, C.io({}), srv);
+  C.data = { ...C.data, tx: [t('c3', 3)] };
+  await assert.rejects(syncOnce(R2, C.io({ hadRemote: true }), { get: srv.get, put: async () => -2 }), e => e.code === 'denied');
+  // what is typed while a sync runs is kept: the result is joined again with "now" (as accounts.js does)
+  const atStart = { settings: {}, tx: [t('1', 1)] }, now = { settings: {}, tx: [t('1', 1), t('typed', 9)] }, fromSync = { settings: {}, tx: [t('1', 1), t('other', 5)] };
+  assert.deepEqual(mergeData(atStart, now, fromSync).tx.map(x => x.id).sort(), ['1', 'other', 'typed']);
+  console.log('v3.14 shared account tests passed');
+}

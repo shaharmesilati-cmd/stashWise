@@ -1,5 +1,5 @@
 import * as vault from '../vault.js';
-import { state, persist, replaceAll, flushNow, changed } from '../store.js';
+import { state, persist, restoreAll, fullBackupData, flushNow, changed } from '../store.js';
 import { $, esc, ic, toast, openSheet, download, armConfirm, monthName } from '../util.js';
 import { budgetKeyOf, normMerchant, txKey, isoOf } from '../calc.js';
 import { catById } from '../store.js';
@@ -7,7 +7,7 @@ import { findSavedDuplicates } from '../dedupe.js';
 import { money, shortDate } from '../util.js';
 import { install, lockNow, session, startAutoLock, stopAutoLock, restoreError, wipeAndReload } from '../app.js';
 
-const VERSION = '3.13.0';
+const VERSION = '3.14.0';
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent);
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
@@ -95,7 +95,7 @@ export function render(el) {
     <button class="btn danger" id="wipe-month" type="button">${ic('trash')}מחיקת התנועות של החודש</button>` : '<p class="muted small">אין עדיין תנועות.</p>'}</section>
 
   <section class="card danger-zone"><div class="card-h"><h2>${ic('warning')} מחיקת כל הנתונים</h2></div>
-    <p class="hint">כל התנועות, ההגדרות והקוד. אי אפשר לבטל, כדאי לגבות קודם.</p>
+    <p class="hint">כל החשבונות, התנועות, ההגדרות והקוד. אי אפשר לבטל, כדאי לגבות קודם.</p>
     <button class="btn danger" id="wipe" type="button">${ic('trash')}מחיקת הכל</button></section>`;
 
   const inst = $('#inst', el);
@@ -174,7 +174,7 @@ function backup() {
       const btn = $('#bk-go', sh); btn.disabled = true; btn.innerHTML = `<span class="spin"></span>מצפין…`;
       const reset = () => { btn.disabled = false; btn.innerHTML = `${ic('download')}שמירת הגיבוי`; };
       let text;
-      try { text = await vault.exportBackup({ v: 1, settings: state.settings, tx: state.tx, rejected: state.rejected || [], at: new Date().toISOString() }, a); }
+      try { text = await vault.exportBackup({ ...(await fullBackupData()), at: new Date().toISOString() }, a); }
       catch (e) { console.error('backup', e); reset(); toast('הגיבוי לא נוצר. אפשר לנסות שוב.'); return; }
       const name = `stashwise-backup-${isoOf(new Date())}.stash`;
       const file = new File([text], name, { type: 'application/octet-stream' });
@@ -188,7 +188,7 @@ function backup() {
 }
 
 function restore(file) {
-  openSheet('שחזור מגיבוי', `<p class="hint">השחזור מחליף את כל מה שיש כרגע במכשיר בנתונים שבקובץ <b>${esc(file.name)}</b>.</p>`
+  openSheet('שחזור מגיבוי', `<p class="hint">השחזור מחליף את החשבון הראשי, ואת החשבונות שיש בקובץ <b>${esc(file.name)}</b>.</p>`
     + passFields('rs', [['p', 'סיסמת הגיבוי', 'current-password']])
     + `<button class="btn primary wide" id="rs-go" type="button">${ic('upload')}שחזור</button>`, (sh, close) => {
     $('#rs-go', sh).onclick = async () => {
@@ -196,7 +196,7 @@ function restore(file) {
       try {
         if (file.size > 30 * 1024 * 1024) throw { code: 'format' };
         const d = await vault.importBackup(await file.text(), $('#rs-p', sh).value);
-        await replaceAll(d); close(); changed(); toast(`שוחזרו ${state.tx.length} תנועות`);
+        const n = await restoreAll(d); close(); changed(); toast(`שוחזרו ${state.tx.length} תנועות${n ? ` ועוד ${n} חשבונות` : ''}`);
       } catch (e) {
         btn.disabled = false; btn.innerHTML = `${ic('upload')}שחזור`;
         toast(restoreError(e));
@@ -206,7 +206,7 @@ function restore(file) {
 }
 
 function wipe() {
-  openSheet('מחיקת כל הנתונים', `<p>כל התנועות, ההגדרות והקוד יימחקו מהמכשיר הזה. אי אפשר לבטל.</p>
+  openSheet('מחיקת כל הנתונים', `<p>כל החשבונות, התנועות, ההגדרות והקוד יימחקו מהמכשיר הזה. אי אפשר לבטל.</p>
     <div class="field"><label for="wp">לאישור, כותבים: מחק</label><input id="wp" type="text"></div>
     <button class="btn danger wide" id="wp-go" type="button">${ic('trash')}מחיקה סופית</button>`, (sh) => {
     $('#wp-go', sh).onclick = async () => {

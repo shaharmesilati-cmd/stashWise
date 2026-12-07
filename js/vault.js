@@ -8,7 +8,9 @@ const ITER = 600000;
 const enc = new TextEncoder(), dec = new TextDecoder();
 const rand = n => crypto.getRandomValues(new Uint8Array(n));
 
-let dataKey = null;
+let dataKey = null;          // the main key: opens the main account, the list of accounts and "stay signed in"
+let curKey = null, curSlot = 'data', curId = 'main'; // the account on screen (the main one: curKey null, slot 'data')
+const keyNow = () => curKey || dataKey;
 
 function openDb() {
   return new Promise((res, rej) => {
@@ -96,7 +98,7 @@ export async function changePass(oldPass, newPass) {
   await put('meta', { ...meta, salt, iter: ITER, iv, wrapped, fails: 0, lockUntil: 0 });
 }
 
-export function lock() { dataKey = null; }
+export function lock() { dataKey = null; curKey = null; curSlot = 'data'; curId = 'main'; }
 
 /* "Stay signed in on this device": the data key is kept in this browser's storage as a non-exportable key,
    so the app opens without the passcode. The phone's own screen lock then protects it. */
@@ -117,20 +119,138 @@ export async function openRemembered() {
   }
 }
 
+async function readSlot(slot, key) {
+  const rec = await get(slot);
+  if (!rec) return null;
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: rec.iv }, key, rec.ct);
+  return JSON.parse(dec.decode(pt));
+}
+async function writeSlot(slot, key, obj) {
+  const iv = rand(12);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(typeof obj === 'string' ? obj : JSON.stringify(obj))));
+  await put(slot, { iv, ct, at: Date.now() });
+}
+
+/** Reads the account on screen (the main one unless another was chosen). */
 export async function load() {
   if (!dataKey) throw { code: 'locked' };
-  const rec = await get('data');
-  if (!rec) return null;
-  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: rec.iv }, dataKey, rec.ct);
-  return JSON.parse(dec.decode(pt));
+  return readSlot(curSlot, keyNow());
 }
 
 export async function save(obj) {
   if (!dataKey) throw { code: 'locked' };
-  const iv = rand(12);
-  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, dataKey, enc.encode(typeof obj === 'string' ? obj : JSON.stringify(obj))));
-  await put('data', { iv, ct, at: Date.now() });
+  await writeSlot(curSlot, keyNow(), obj);
 }
+
+/* ---- more accounts (v3.14) ----
+   The main account is never moved: it stays in 'data', with the main key, exactly as before.
+   Every other account has its own random key and its own slot 'data:<id>'. Their keys live in the list 'accounts',
+   which is encrypted with the main key - so one code opens them all, and without it nothing can be read.
+   'active' holds only the id of the account last on screen (no name, no money). */
+const ACC_ID = /^[0-9a-f]{16}$/;
+const hex = u8 => [...u8].map(b => b.toString(16).padStart(2, '0')).join('');
+async function readList() {
+  if (!dataKey) throw { code: 'locked' };
+  const l = await readSlot('accounts', dataKey);
+  return { mainName: '', list: [], ...(l || {}) };
+}
+const writeList = l => writeSlot('accounts', dataKey, l);
+// every change to the list runs one after another, so two changes never overwrite each other (and no key is lost)
+let listQ = Promise.resolve();
+function editList(fn) {
+  const run = listQ.then(async () => { const l = await readList(); const r = await fn(l); await writeList(l); return r; });
+  listQ = run.catch(() => { });
+  return run;
+}
+/** The only icons an account can have (a name or icon from a backup or the other phone is never put on the page as is). */
+export const ACC_ICONS = ['wallet', 'house-line', 'heart', 'baby', 'car', 'airplane', 'gift', 'paw', 'graduation', 'coins'];
+const okIcon = (i, dflt) => ACC_ICONS.includes(i) ? i : dflt;
+const pub = a => ({ id: a.id, name: a.name, icon: okIcon(a.icon, 'house-line'), sync: a.sync ? { on: true, at: a.sync.at || 0 } : null });
+
+/** The accounts, main first: [{id:'main', name, icon}, ...]. Keys are never returned. */
+export async function accounts() {
+  const l = await readList();
+  return [{ id: 'main', name: l.mainName || 'אישי', icon: okIcon(l.mainIcon, 'wallet'), sync: null }, ...l.list.map(pub)];
+}
+export const currentAccount = () => curId;
+
+export async function createAccount(name, icon) {
+  const key = b64(new Uint8Array(await crypto.subtle.exportKey('raw', await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']))));
+  return editList(l => {
+    if (l.list.length >= 12) throw { code: 'many' };
+    const id = hex(rand(8));
+    l.list.push({ id, name: String(name || '').trim().slice(0, 24) || 'חשבון', icon: okIcon(icon, 'house-line'), key, created: Date.now() });
+    return id;
+  });
+}
+export async function renameAccount(id, name, icon) {
+  const n = String(name || '').trim().slice(0, 24);
+  return editList(l => {
+    if (id === 'main') { if (n) l.mainName = n; if (ACC_ICONS.includes(icon)) l.mainIcon = icon; }
+    else { const a = l.list.find(x => x.id === id); if (!a) throw { code: 'missing' }; if (n) a.name = n; if (ACC_ICONS.includes(icon)) a.icon = icon; }
+  });
+}
+/** Deletes one extra account and all its data. The main account cannot be deleted here ("מחיקת הכל" does that). */
+export async function deleteAccount(id) {
+  if (id === 'main' || !ACC_ID.test(id)) throw { code: 'main' };
+  if (curId === id) { curKey = null; curSlot = 'data'; curId = 'main'; await put('active', 'main').catch(() => { }); }
+  await editList(l => { l.list = l.list.filter(a => a.id !== id); });
+  await del('data:' + id); await del('base:' + id);
+}
+async function keyOf(id) {
+  const a = (await readList()).list.find(x => x.id === id);
+  if (!a) throw { code: 'missing' };
+  return crypto.subtle.importKey('raw', unb64(a.key), { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+/** Which account load()/save() use right now - kept in memory so a failed switch goes back with no storage step. */
+export const slotState = () => ({ curKey, curSlot, curId });
+export function restoreSlot(s) { curKey = s.curKey; curSlot = s.curSlot; curId = s.curId; put('active', curId).catch(() => { }); }
+/** Puts another account on screen. The next load()/save() read and write that account only. */
+export async function useAccount(id) {
+  if (!dataKey) throw { code: 'locked' };
+  if (id === 'main' || !id) { curKey = null; curSlot = 'data'; curId = 'main'; }
+  else { if (!ACC_ID.test(id)) throw { code: 'missing' }; const k = await keyOf(id); curKey = k; curSlot = 'data:' + id; curId = id; }
+  await put('active', curId).catch(() => { });
+}
+/** The account that was on screen last time (falls back to the main one if it is gone). */
+export async function lastAccount() {
+  const id = await get('active').catch(() => null);
+  if (!id || id === 'main' || !ACC_ID.test(id)) return 'main';
+  try { return (await readList()).list.some(a => a.id === id) ? id : 'main'; } catch { return 'main'; }
+}
+/** Reads or writes any account without switching to it (for a backup that holds all of them, and for sync). */
+export async function loadAccount(id) { return id === 'main' ? readSlot('data', dataKey) : readSlot('data:' + id, await keyOf(id)); }
+export async function saveAccount(id, obj) { if (id === 'main') return writeSlot('data', dataKey, obj); return writeSlot('data:' + id, await keyOf(id), obj); }
+/** Everything a full backup needs about the extra accounts (with their keys and sync codes, inside the encrypted file). */
+export async function accountsForBackup() { return (await readList()).list.map(a => ({ ...a })); }
+/** Puts an account from a backup back (same id = replaced). */
+export async function restoreAccount(a, data) {
+  if (!a || !ACC_ID.test(a.id)) return;
+  const row = { id: a.id, name: String(a.name || 'חשבון').slice(0, 24), icon: okIcon(a.icon, 'house-line'), key: String(a.key), created: Number(a.created) || Date.now(), ...(a.sync ? { sync: a.sync } : {}) };
+  try { if (unb64(row.key).length !== 32) return; } catch { return; }
+  const ok = await editList(l => {
+    const i = l.list.findIndex(x => x.id === a.id);
+    if (i >= 0) l.list[i] = row; else { if (l.list.length >= 12) return false; l.list.push(row); }
+    return true;
+  });
+  if (!ok) return;
+  // the last synced copy belongs to the data before the restore: without it the next sync only adds, never deletes
+  await del('base:' + a.id);
+  await saveAccount(a.id, data);
+}
+
+/* ---- sync codes of one account (kept inside the encrypted list) and the last synced copy ---- */
+export async function syncInfo(id) { const a = (await readList()).list.find(x => x.id === id); return a && a.sync ? { ...a.sync } : null; }
+export async function setSync(id, sync) {
+  await editList(l => { const a = l.list.find(x => x.id === id); if (!a) throw { code: 'missing' }; if (sync) a.sync = sync; else delete a.sync; });
+  if (!sync) await del('base:' + id);
+}
+/** Updates only the "last synced" time, and only if this account is still shared with the same box. */
+export async function touchSync(id, room) {
+  await editList(l => { const a = l.list.find(x => x.id === id); if (a && a.sync && a.sync.room === room) a.sync.at = Date.now(); });
+}
+export async function loadBase(id) { return readSlot('base:' + id, await keyOf(id)); }
+export async function saveBase(id, obj) { return writeSlot('base:' + id, await keyOf(id), obj); }
 
 /**
  * Deletes everything on this device. Resolves 'done', 'blocked' (another tab of the app is open: the deletion finishes

@@ -90,17 +90,77 @@ export async function replaceAll(d) {
   throw { code: 'save' };
 }
 
+/** What is saved for one account (the same shape as always). */
+export const snapshotOf = () => ({ v: 1, settings: state.settings, tx: state.tx, rejected: state.rejected || [] });
+
+/**
+ * Puts another account on screen: saves the one now open, then loads the other.
+ * If the new one cannot be read, the old one is put back, so the screen never shows a mix.
+ */
+export let accountEpoch = 0; // grows on every switch: late work started on another account checks it and gives up
+let switching = false;
+export async function switchAccount(id) {
+  if (!(await flushNow())) throw { code: 'save' };
+  const was = vault.slotState();
+  if (id === was.curId) return;
+  const prev = { settings: state.settings, tx: state.tx, rejected: state.rejected, curKey: state.ui.curKey };
+  switching = true; // no save may run while the slot and the data in memory belong to different accounts
+  try { await vault.useAccount(id); apply(await vault.load()); accountEpoch++; }
+  catch (e) {
+    // back to the account that was open, in memory only (no storage step that could fail), with its own data
+    vault.restoreSlot(was);
+    state.settings = prev.settings; state.tx = prev.tx; state.rejected = prev.rejected; state.ui.curKey = prev.curKey;
+    throw e;
+  } finally { switching = false; }
+  changed('account');
+}
+
+/** Shows what came from the other phone (a shared account) and saves it. The month on screen stays. */
+export function applyShared(d) {
+  const k = state.ui.curKey;
+  apply(d); state.ui.curKey = k;
+  persist(true); changed('sync');
+}
+
+/** A full backup: the main account as always (older versions read just that) plus every other account. */
+export async function fullBackupData() {
+  await flushNow();
+  const cur = vault.currentAccount();
+  // an account that cannot be read stops the backup: an empty copy in its place would later replace the real one
+  const main = cur === 'main' ? snapshotOf() : (await vault.loadAccount('main')) || { v: 1, settings: defaultSettings(), tx: [], rejected: [] };
+  const accounts = [];
+  for (const a of await vault.accountsForBackup()) {
+    const data = a.id === cur ? snapshotOf() : await vault.loadAccount(a.id);
+    accounts.push({ ...a, data: data || { v: 1, settings: defaultSettings(), tx: [], rejected: [] } });
+  }
+  return { ...main, ...(accounts.length ? { accounts } : {}) };
+}
+/**
+ * Restores a backup: the main account from the file, and every account the file holds (accounts on the phone that are
+ * not in the file stay). Ends on the main account. On failure nothing on the main account changes.
+ */
+export async function restoreAll(d) {
+  if (!isAppData(d)) throw { code: 'format' };
+  if (vault.currentAccount() !== 'main') await switchAccount('main');
+  await replaceAll(d);
+  let n = 0;
+  if (Array.isArray(d.accounts)) for (const a of d.accounts) if (a && isAppData(a.data)) { try { await vault.restoreAccount(a, a.data); n++; } catch (e) { console.error('restore account', e); } }
+  changed('account');
+  return n;
+}
+
 // Saves run one after another (never overlapping), always with the newest data; flushNow waits for all of them.
 // A failed save is never hidden: `saveFailed` stays true (and the app shows a bar) until a save works again.
 let timer = null, pendingSave = false, chain = Promise.resolve();
 export let saveFailed = false;
 function setFailed(v) { if (saveFailed !== v) { saveFailed = v; changed('save'); } }
 function runSave() {
+  if (switching) { pendingSave = true; return chain; }
   pendingSave = false;
   let snapshot;
   try { snapshot = JSON.stringify({ v: 1, settings: state.settings, tx: state.tx, rejected: state.rejected || [] }); }
   catch (e) { console.error('save', e); pendingSave = true; setFailed(true); return chain; }
-  chain = chain.then(() => vault.save(snapshot)).then(() => setFailed(false), e => {
+  chain = chain.then(() => vault.save(snapshot)).then(() => { setFailed(false); bus.dispatchEvent(new CustomEvent('saved')); }, e => {
     console.error('save', e);
     pendingSave = true; // tried again on the next change, flush or "נסה שוב"
     setFailed(true);

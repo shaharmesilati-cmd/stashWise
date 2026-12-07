@@ -1,5 +1,7 @@
 import * as vault from './vault.js';
-import { state, loadState, replaceAll, flushNow, bus, changed, persist, upsertTx, isAppData, saveFailed } from './store.js';
+import { state, loadState, restoreAll, flushNow, bus, changed, persist, upsertTx, isAppData, saveFailed, switchAccount } from './store.js';
+import * as store from './store.js';
+import * as accounts from './views/accounts.js';
 import { budgetKeyOf, isoOf, shiftKey, periodOf } from './calc.js';
 import { $, $$, esc, ic, toast, openSheet, monthName } from './util.js';
 import * as home from './views/home.js';
@@ -61,7 +63,7 @@ function lockScreen(mode) {
           if (file.size > 30 * 1024 * 1024) throw { code: 'format' };
           const d = await vault.importBackup(await file.text(), $('#rb-p', sh).value);
           if (!isAppData(d)) throw { code: 'format' }; // checked before anything is created on the phone
-          await vault.create(p); await replaceAll(d);
+          await vault.create(p); await restoreAll(d);
           try { await vault.setRemember($('#lk-rem').checked); } catch { }
           close(); markSet(); startApp(false); toast(`שוחזרו ${state.tx.length} תנועות`);
         } catch (x) { b.disabled = false; b.innerHTML = `${ic('upload')}שחזור`; toast(restoreError(x)); }
@@ -130,6 +132,9 @@ async function startApp(firstRun) {
   $('#lock').hidden = true; $('#lock').innerHTML = '';
   $('#app').hidden = false;
   try { localStorage.removeItem('stashwise-saved-seen'); } catch { } // left by older versions (plain-text amount)
+  // the account that was on screen last time (the main one for everyone who never added another)
+  try { const last = await vault.lastAccount(); if (last !== 'main') await switchAccount(last); } catch (e) { console.error('account', e); }
+  await accounts.refresh();
   session.remembered = await vault.isRemembered().catch(() => false);
   $('#lock-now').hidden = session.remembered;
   if (!session.remembered) startAutoLock();
@@ -138,10 +143,12 @@ async function startApp(firstRun) {
   try { if (localStorage.getItem('stashwise-unsaved')) { localStorage.removeItem('stashwise-unsaved'); toast('השינויים האחרונים לפני הנעילה לא נשמרו.'); } } catch { }
   takeShared();
   autoClassify();
+  accounts.wireSync();
 }
 
 /* Purchases still waiting in "other" get another try with everything learned so far. */
 function autoClassify() {
+  const epoch = store.accountEpoch; // the account may change before this finishes: then it gives up
   const ids = new Set(state.settings.categories.map(c => c.id));
   const history = historyOf(state.tx);
   const since = isoOf(new Date(Date.now() - 120 * 864e5)); // older purchases were tried many times already
@@ -152,6 +159,7 @@ function autoClassify() {
       const r = classify(t.merchant, { rules: state.settings.rules, ids, history, cats: state.settings.categories });
       if (r.conf >= AUTO) upd.push({ ...t, category: r.cat });
     }
+    if (store.accountEpoch !== epoch) return;
     if (i + 20 < todo.length) { setTimeout(() => step(i + 20), 16); return; } // never block taps for long
     if (upd.length && vault.isUnlocked()) { upsertTx(upd); changed(); toast(`${upd.length} קניות סווגו לבד`); }
   };
@@ -209,7 +217,8 @@ function rerender(detail) {
   const v = VIEWS[view];
   if (v.update) v.update($('#view-' + view), detail); else v.render($('#view-' + view));
 }
-bus.addEventListener('change', e => rerender(e.detail));
+bus.addEventListener('change', e => { if (e.detail === 'account') { if (vault.isUnlocked()) { accounts.refresh(); show(location.hash.slice(1) || 'home'); } } else rerender(e.detail); });
+$('#acc-btn').onclick = () => accounts.openAccounts();
 window.addEventListener('hashchange', () => { if (vault.isUnlocked()) show(location.hash.slice(1)); });
 $('#m-prev').onclick = () => { state.ui.curKey = shiftKey(state.ui.curKey, -1); changed('month'); };
 $('#m-next').onclick = () => { state.ui.curKey = shiftKey(state.ui.curKey, 1); changed('month'); };
