@@ -217,7 +217,7 @@ function rerender(detail) {
   const v = VIEWS[view];
   if (v.update) v.update($('#view-' + view), detail); else v.render($('#view-' + view));
 }
-bus.addEventListener('change', e => { if (e.detail === 'account') { if (vault.isUnlocked()) { accounts.refresh(); show(location.hash.slice(1) || 'home'); } } else rerender(e.detail); });
+bus.addEventListener('change', e => { if (e.detail === 'account') { const tt = $('#toast'); if (tt) { tt.hidden = true; delete tt.dataset.keep; } if (vault.isUnlocked()) { accounts.refresh(); show(location.hash.slice(1) || 'home'); } } else rerender(e.detail); });
 $('#acc-btn').onclick = () => accounts.openAccounts();
 window.addEventListener('hashchange', () => { if (vault.isUnlocked()) show(location.hash.slice(1)); });
 $('#m-prev').onclick = () => { state.ui.curKey = shiftKey(state.ui.curKey, -1); changed('month'); };

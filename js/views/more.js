@@ -1,5 +1,6 @@
 import * as vault from '../vault.js';
-import { state, persist, restoreAll, fullBackupData, flushNow, changed } from '../store.js';
+import { state, persist, restoreAll, fullBackupData, flushNow, changed, removeTxs, undoRemove } from '../store.js';
+import { uploadsOf, uploadLabel } from '../uploads.js';
 import { $, esc, ic, toast, openSheet, download, armConfirm, monthName } from '../util.js';
 import { budgetKeyOf, normMerchant, txKey, isoOf } from '../calc.js';
 import { catById } from '../store.js';
@@ -7,7 +8,7 @@ import { findSavedDuplicates } from '../dedupe.js';
 import { money, shortDate } from '../util.js';
 import { install, lockNow, session, startAutoLock, stopAutoLock, restoreError, wipeAndReload } from '../app.js';
 
-const VERSION = '3.14.2';
+const VERSION = '3.15.0';
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent);
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
@@ -85,6 +86,10 @@ export function render(el) {
     <p class="hint">עדכון נכנס רק באישור שלך.</p>
     <div class="btn-row"><button class="btn" id="upd" type="button">${ic('refresh')}בדיקת עדכונים</button></div></section>
 
+  <section class="card"><div class="card-h"><h2>${ic('upload')} העלאות אחרונות</h2></div>
+    <p class="hint">העליתם משהו בטעות? מוחקים העלאה שלמה בבת אחת.</p>
+    <button class="btn" id="ups" type="button">${ic('images')}הצגת ההעלאות</button></section>
+
   <section class="card"><div class="card-h"><h2>${ic('copy')} ניקוי כפילויות</h2></div>
     <p class="hint">קניות שנשמרו פעמיים. קודם רואים רשימה.</p>
     <button class="btn" id="dups" type="button">${ic('search')}חיפוש כפילויות</button></section>
@@ -112,6 +117,7 @@ export function render(el) {
   }).catch(() => { });
   $('#al', el).onchange = e => { S.autoLockMin = +e.target.value; persist(); toast('נשמר'); };
   wireRules(el);
+  $('#ups', el).onclick = () => openUploads(el);
   $('#dups', el).onclick = () => {
     const found = findSavedDuplicates(state.tx);
     if (!found.length) { toast('לא נמצאו כפילויות'); return; }
@@ -145,6 +151,33 @@ export function render(el) {
     state.tx = state.tx.filter(t => txKey(t, state.settings) !== k); persist(true); changed(); render(el);
     toast(`נמחקו ${removed.length} תנועות של ${monthName(k)}`, { label: 'ביטול', fn: () => { state.tx = state.tx.concat(removed); persist(true); changed(); render(el); toast('התנועות הוחזרו'); } });
   }, 'עוד לחיצה למחיקה');
+}
+
+/** The last uploads of this account. Tick one or more and delete them, with "ביטול". */
+function openUploads(el) {
+  const list = uploadsOf(state.tx).slice(0, 15);
+  if (!list.length) { toast('עוד לא היו העלאות בחשבון הזה'); return; }
+  const when = at => { const d = new Date(at); return `${d.toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric' })} · ${d.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })}`; };
+  const total = u => u.rows.filter(t => t.kind === 'expense' && t.category !== 'refund' && !t.ignored).reduce((a, t) => a + t.amount, 0);
+  const cardsOf = u => [...new Set(u.rows.map(t => t.card).filter(Boolean))].slice(0, 3);
+  openSheet('העלאות אחרונות', `<p class="hint">מסמנים ומוחקים. כל התנועות של ההעלאה יימחקו.</p>
+    <div class="dup-list">${list.map((u, i) => `<label class="dup-row"><input type="checkbox" data-i="${i}">
+      <span class="dup-mid"><b>${uploadLabel(u.source)} · ${u.rows.length} תנועות</b><small>${when(u.at)}${cardsOf(u).map(c => ` · ${ic('card')} ${esc(c)}`).join('')}</small></span>
+      <b class="num">${money(total(u), 'auto')}</b></label>`).join('')}</div>
+    <button class="btn danger wide" id="up-go" type="button" disabled>${ic('trash')}מחיקת ההעלאות המסומנות</button>`, (sh, close) => {
+    const go = $('#up-go', sh);
+    const picked = () => [...sh.querySelectorAll('input[data-i]:checked')].map(c => list[+c.dataset.i]);
+    sh.addEventListener('change', () => {
+      const p = picked(), n = p.reduce((a, u) => a + u.rows.length, 0);
+      go.disabled = !p.length;
+      if (!go.classList.contains('armed')) go.innerHTML = `${ic('trash')}${n ? `מחיקת ${n} תנועות` : 'מחיקת ההעלאות המסומנות'}`;
+    });
+    armConfirm(go, () => {
+      const removed = removeTxs(picked().flatMap(u => u.rows.map(t => t.id)));
+      close(); changed('tx'); render(el);
+      if (removed.length) toast(`נמחקו ${removed.length} תנועות`, { label: 'ביטול', fn: () => { const n = undoRemove(); changed('tx'); if (el.isConnected) render(el); toast(n ? `${n} תנועות הוחזרו` : 'אי אפשר להחזיר אחרי מעבר חשבון'); } });
+    }, 'עוד לחיצה למחיקה');
+  });
 }
 
 function passFields(prefix, labels) {

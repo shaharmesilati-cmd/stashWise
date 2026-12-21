@@ -61,6 +61,7 @@ export function normalizeTx(t) {
     category: str(t.category, 40) || 'other', kind: ['expense', 'income', 'card-payment'].includes(t.kind) ? t.kind : 'expense',
     fixedId: t.fixedId ? str(t.fixedId) : null, installment: t.installment ? str(t.installment, 12) : null, foreign: !!t.foreign,
     note: str(t.note, 120), source: str(t.source, 12) || 'manual', confirmed: !!t.confirmed, added: Number(t.added) || Date.now(), ignored: !!t.ignored, overridden: t.overridden === true || undefined,
+    batch: str(t.batch, 24) || undefined, // which upload brought it (one id per save), so a whole upload can be taken back
   };
 }
 
@@ -245,6 +246,27 @@ export function dropTypedSalary(key) {
   if (state.tx.length !== n) persist();
 }
 export function removeTx(id) { state.tx = state.tx.filter(t => t.id !== id); persist(); }
+/**
+ * Removes many transactions at once. Returns the removed rows.
+ * Deletes made close together (10s) pile up, so one "ביטול" brings back all of them, never a part.
+ */
+let pile = null;
+export function removeTxs(ids) {
+  const set = new Set(ids), removed = state.tx.filter(t => set.has(t.id));
+  if (!removed.length) return removed;
+  state.tx = state.tx.filter(t => !set.has(t.id)); persist(true);
+  if (pile && pile.epoch === accountEpoch && Date.now() - pile.at < 10000) pile.rows.push(...removed);
+  else pile = { rows: [...removed], epoch: accountEpoch };
+  pile.at = Date.now();
+  return removed;
+}
+/** "ביטול" for removeTxs: puts the rows back only into the account they came from. Returns how many came back. */
+export function undoRemove() {
+  if (!pile || pile.epoch !== accountEpoch) { pile = null; return 0; }
+  const have = new Set(state.tx.map(t => t.id)), back = pile.rows.filter(t => !have.has(t.id));
+  pile = null; state.tx.push(...back); persist(true);
+  return back.length;
+}
 
 // Simple change notifications for re-rendering.
 export const bus = new EventTarget();

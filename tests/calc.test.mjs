@@ -1136,3 +1136,28 @@ console.log('v1.2 tests passed');
   assert.equal(monthSummary({ ...S0, income: 0, fixedSalary: true }, tx, '2026-12', today).income, 7000, 'fixed without a typed salary = as before');
   console.log('v3.14.1 fixed salary tests passed');
 }
+
+// ---- v3.15 uploads: one save = one upload, old rows grouped by time; the upload id survives a sync ----
+{
+  const { uploadsOf } = await import('../js/uploads.js');
+  const row = (id, added, extra = {}) => ({ id, date: '2026-12-10', merchant: 'x', amount: 10, kind: 'expense', source: 'screenshot', added, ...extra });
+  const tx = [
+    row('a1', 1000, { batch: 'B1' }), row('a2', 1001, { batch: 'B1' }), row('a3', 1002, { batch: 'B1' }),
+    row('b1', 9000, { batch: 'B2', source: 'file' }),
+    row('o1', 500), row('o2', 501), row('o3', 502),          // an old upload (no batch): consecutive stamps
+    row('o4', 700),                                            // another old upload, 200ms later
+    row('m1', 1001, { source: 'manual' }),                     // typed by hand: never an upload
+    row('s1', 1001, { source: 'salary', kind: 'income' }), row('p1', 1001, { source: 'payslip', kind: 'income' }),
+  ];
+  const U = uploadsOf(tx);
+  assert.deepEqual(U.map(u => u.rows.map(t => t.id).join(',')), ['b1', 'a1,a2,a3', 'o4', 'o1,o2,o3'], 'newest first, typed rows left out');
+  assert.equal(U[0].source, 'file');
+  assert.deepEqual(uploadsOf([]), []); assert.deepEqual(uploadsOf(null), []);
+  const { mergeData } = await import('../js/merge.js');
+  const m = mergeData(null, { settings: {}, tx: [row('a1', 1000, { batch: 'B1' })] }, { settings: {}, tx: [] });
+  assert.equal(m.tx[0].batch, 'B1', 'the upload id goes through a sync');
+  const base = { settings: {}, tx: [row('a1', 1000, { batch: 'B1' }), row('a2', 1001, { batch: 'B1' })] };
+  const del = mergeData(base, { settings: {}, tx: [] }, base);
+  assert.equal(del.tx.length, 0, 'an upload deleted on this phone is deleted on the shared account too');
+  console.log('v3.15 uploads tests passed');
+}

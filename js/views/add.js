@@ -1,4 +1,4 @@
-import { state, upsertTx, persist, changed, dropTypedSalary } from '../store.js';
+import { state, upsertTx, removeTxs, persist, changed, dropTypedSalary } from '../store.js';
 import { normMerchant, budgetKeyOf, txKey, installmentDate, isSalary, periodOf, shiftKey } from '../calc.js';
 import { $, $$, esc, ic, money, num, uid, toast, shortDate, monthName } from '../util.js';
 import { readWorkbook, extractRows, rowsToTx } from '../importers.js';
@@ -540,10 +540,10 @@ function sum(el) {
 }
 function save(el) {
   if (!review) return; // a second tap after saving
-  const now = Date.now();
+  const now = Date.now(), batch = uid();
   const chosen = review.rows.filter(r => r.on && r.merchant && num(r.amount) && /^\d{4}-\d{2}-\d{2}$/.test(r.date));
-  let learned = false;
-  for (const r of chosen) if (r.touched && r.kind === 'expense' && r.category !== 'refund') { state.settings.rules[normMerchant(r.merchant)] = r.category; learned = true; }
+  let learned = false; const rulesBefore = {};
+  for (const r of chosen) if (r.touched && r.kind === 'expense' && r.category !== 'refund') { const k = normMerchant(r.merchant); if (!(k in rulesBefore)) rulesBefore[k] = state.settings.rules[k]; state.settings.rules[k] = r.category; learned = true; }
   if (learned) persist();
   // a salary from a bank file replaces a salary that was typed by hand for the same month
   // a month whose salary was typed by hand keeps it: a salary from a bank file is saved but set aside
@@ -551,7 +551,7 @@ function save(el) {
   for (const r of chosen) if (r.kind === 'income' && isSalary({ ...r, source: r.src || review.source }, state.settings) && typedKeys.has(txKey({ ...r, source: r.src || review.source }, state.settings))) { r.ignored = true; r.overridden = true; }
   const stored = upsertTx(chosen.map((r, i) => ({ id: r.id, date: r.date, chargeDate: r.chargeDate || undefined, dateGuessed: r.dateGuessed && r.date === r.origDate ? true : undefined, time: /^\d{2}:\d{2}$/.test(r.time || '') ? r.time : null, merchant: cleanField(r.merchant), place: cleanField(r.place, 40),
     card: /^\d{4}$/.test(r.card || '') ? r.card : null, amount: num(r.amount), kind: r.kind, category: r.category, fixedId: r.kind === 'expense' ? r.fixedId : null, installment: r.installment,
-    foreign: r.foreign, note: r.note, source: r.src || review.source, ignored: r.ignored, overridden: r.overridden, added: now + i })));
+    foreign: r.foreign, note: r.note, source: r.src || review.source, ignored: r.ignored, overridden: r.overridden, added: now + i, batch })));
   const fix = review.rows.filter(r => r.dup === 'saved').map(savedFix).filter(Boolean);
   if (fix.length) upsertTx(fix);
   const keys = [...new Set(chosen.map(r => txKey({ ...r, source: r.src || review.source }, state.settings)))].sort();
@@ -559,7 +559,12 @@ function save(el) {
   addKey = null;
   review = null; mode = null; fileCtx = null;
   const lost = chosen.length - stored;
-  toast(`נשמרו ${stored} תנועות${fix.length ? ` · ${fix.length} עודכנו` : ''}${lost ? ` · ${lost} לא נשמרו (תאריך שגוי)` : ''}`);
+  // "ביטול" takes back exactly this upload (the names it fixed on older rows stay fixed)
+  const undo = stored ? { label: 'ביטול', fn: () => {
+    const n = removeTxs(state.tx.filter(t => t.batch === batch).map(t => t.id)).length;
+    if (n) { for (const [k, v] of Object.entries(rulesBefore)) { if (v === undefined) delete state.settings.rules[k]; else state.settings.rules[k] = v; } persist(); }
+    changed(); toast(n ? `ההעלאה בוטלה · ${n === 1 ? "תנועה אחת נמחקה" : n + " תנועות נמחקו"}` : 'ההעלאה כבר נמחקה'); } } : undefined;
+  toast(`נשמרו ${stored} תנועות${fix.length ? ` · ${fix.length} עודכנו` : ''}${lost ? ` · ${lost} לא נשמרו (תאריך שגוי)` : ''}`, undo);
   location.hash = 'home';
   changed();
 }
