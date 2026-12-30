@@ -18,6 +18,9 @@ export function defaultSettings() {
   };
 }
 const str = (v, max = 80) => String(v ?? '').slice(0, max);
+/** Ids come from backups and from a shared account too, and end up inside the page: only letters, digits and _ : . - stay.
+ *  The same id always becomes the same text, so a purchase still finds its category. */
+const cleanId = (v, max) => str(v, max).replace(/[^\p{L}\p{N}_:.-]/gu, '');
 const isObj = x => !!x && typeof x === 'object';
 const pos = v => Math.max(0, num(v)); // money in the budget screen is never negative
 export function normalizeSettings(d) {
@@ -36,10 +39,10 @@ export function normalizeSettings(d) {
   s.closed = /^\d{4}-\d{2}$/.test(d.closed || '') ? d.closed : ''; // the last month whose summary card was handled
   s.locks = (Array.isArray(d.locks) ? d.locks : []).filter(l => l && validISO(l.date) && Number(l.amount) > 0).map(l => ({ id: String(l.id || uid()), date: l.date, amount: Math.round(Number(l.amount)) })).slice(-600);
   if (d.savings) s.savings = { mode: d.savings.mode === 'fixed' ? 'fixed' : 'percent', value: d.savings.mode === 'fixed' ? pos(d.savings.value) : Math.min(100, pos(d.savings.value)) };
-  if (Array.isArray(d.goals)) s.goals = d.goals.filter(isObj).map(g => ({ id: str(g.id) || uid(), name: str(g.name), target: pos(g.target), monthly: pos(g.monthly), saved: pos(g.saved) }));
-  if (Array.isArray(d.fixed)) s.fixed = d.fixed.filter(isObj).map(f => ({ id: str(f.id) || uid(), name: str(f.name), amount: pos(f.amount), keyword: str(f.keyword, 40), ...(/^\d{4}-\d{2}$/.test(f.until || '') ? { until: f.until } : {}) }));
+  if (Array.isArray(d.goals)) s.goals = d.goals.filter(isObj).map(g => ({ id: cleanId(g.id) || uid(), name: str(g.name), target: pos(g.target), monthly: pos(g.monthly), saved: pos(g.saved) }));
+  if (Array.isArray(d.fixed)) s.fixed = d.fixed.filter(isObj).map(f => ({ id: cleanId(f.id) || uid(), name: str(f.name), amount: pos(f.amount), keyword: str(f.keyword, 40), ...(/^\d{4}-\d{2}$/.test(f.until || '') ? { until: f.until } : {}) }));
   if (Array.isArray(d.categories) && d.categories.length) s.categories = d.categories.filter(isObj).map((c, i) => ({
-    id: str(c.id) || uid(), name: str(c.name, 40), icon: CAT_ICONS.includes(c.icon) ? c.icon : 'tag',
+    id: cleanId(c.id) || uid(), name: str(c.name, 40), icon: CAT_ICONS.includes(c.icon) ? c.icon : 'tag',
     color: OLD_COLORS.includes(String(c.color).toUpperCase()) ? CAT_COLORS[OLD_COLORS.indexOf(String(c.color).toUpperCase())] : /^#[0-9a-f]{6}$/i.test(c.color) ? c.color : CAT_COLORS[i % CAT_COLORS.length],
   }));
   if (!s.categories.some(c => c.id === REFUND)) {
@@ -49,17 +52,17 @@ export function normalizeSettings(d) {
   }
   for (const c of s.categories) if (c.id === REFUND) c.color = '#14B8C9';
   if (!s.categories.some(c => c.id === 'other')) s.categories.push({ id: 'other', name: 'שונות', icon: 'dots-circle', color: '#7E8AA3' });
-  if (d.rules && typeof d.rules === 'object') for (const [k, v] of Object.entries(d.rules)) s.rules[str(k, 80)] = str(v, 40);
+  if (d.rules && typeof d.rules === 'object') for (const [k, v] of Object.entries(d.rules)) s.rules[str(k, 80)] = cleanId(v, 40);
   return s;
 }
-const validISO = d => { if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '')) return false; const [y, m, dd] = d.split('-').map(Number); const x = new Date(y, m - 1, dd); return x.getFullYear() === y && x.getMonth() === m - 1 && x.getDate() === dd; };
+const validISO = d => { if (typeof d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d || '')) return false; const [y, m, dd] = d.split('-').map(Number); const x = new Date(y, m - 1, dd); return x.getFullYear() === y && x.getMonth() === m - 1 && x.getDate() === dd; };
 export function normalizeTx(t) {
   if (!t || !validISO(t.date)) return null;
   return {
     id: str(t.id) || uid(), date: t.date, chargeDate: validISO(t.chargeDate) ? t.chargeDate : undefined, dateGuessed: t.dateGuessed === true || undefined, time: /^\d{2}:\d{2}$/.test(t.time || '') ? t.time : null, place: str(t.place, 40), card: /^\d{4}$/.test(t.card || '') ? t.card : null,
     merchant: str(t.merchant) || 'ללא שם', amount: Math.round(num(t.amount) * 100) / 100,
-    category: str(t.category, 40) || 'other', kind: ['expense', 'income', 'card-payment'].includes(t.kind) ? t.kind : 'expense',
-    fixedId: t.fixedId ? str(t.fixedId) : null, installment: t.installment ? str(t.installment, 12) : null, foreign: !!t.foreign,
+    category: cleanId(t.category, 40) || 'other', kind: ['expense', 'income', 'card-payment'].includes(t.kind) ? t.kind : 'expense',
+    fixedId: cleanId(t.fixedId) || null, installment: t.installment ? str(t.installment, 12) : null, foreign: !!t.foreign,
     note: str(t.note, 120), source: str(t.source, 12) || 'manual', confirmed: !!t.confirmed, added: Number(t.added) || Date.now(), ignored: !!t.ignored, overridden: t.overridden === true || undefined,
     batch: str(t.batch, 24) || undefined, // which upload brought it (one id per save), so a whole upload can be taken back
   };

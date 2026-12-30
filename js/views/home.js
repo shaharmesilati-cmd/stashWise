@@ -50,7 +50,7 @@ export function render(el) {
     parts.push(`<section class="hero2 ${over ? 'watch' : 'good'}">
       <button type="button" id="why" class="ring-wrap" aria-label="${bigL} ${fmt0(bigV)} שקלים. לחיצה מראה את החישוב">
         ${ringSvg(calmOver ? 0 : left)}
-        <span class="ring-in"><span class="h-lbl">${bigL}</span><b class="h-big${money(bigV).length > 8 ? ' long' : ''}" data-count="${Math.round(bigV)}">${money(bigV)}</b>
+        <span class="ring-in"><span class="h-lbl">${bigL}</span><b class="h-big${fmt0(bigV).length > 6 ? ' long' : ''}" data-count="${Math.round(bigV)}">${money(bigV)}</b>
           ${carryMode && carry !== 0 && !calmOver ? `<span class="h-carry ${carry < 0 ? 'neg' : ''}">${carry > 0 ? `כולל ${money(carry)} שנצבר` : `פחות ${money(-carry)} מהחודש הקודם`}</span>` : `<span class="h-why">${ic('question')}</span>`}</span>
       </button>
       <div class="h-parts">${calmOver ? `<span class="hp warn-soft">עברת היום ב-${money(-B.balance)}</span>`
@@ -78,7 +78,7 @@ export function render(el) {
     const left = C.available > 0 ? (C.remaining < 0 ? Math.min(1, -C.remaining / C.available) : C.remaining / C.available) : 0;
     const label = C.remaining < 0 ? 'חרגת החודש ב-' : past ? 'נשאר בסוף החודש' : future ? 'אפשר להוציא החודש' : 'נשאר עד סוף החודש';
     parts.push(`<section class="hero2 ${C.status}"><div class="ring-wrap">${ringSvg(left)}
-      <span class="ring-in"><span class="h-lbl">${label}</span><b class="h-big${money(Math.abs(C.remaining)).length > 8 ? ' long' : ''}" data-count="${Math.round(Math.abs(C.remaining))}">${money(Math.abs(C.remaining))}</b></span></div></section>`);
+      <span class="ring-in"><span class="h-lbl">${label}</span><b class="h-big${fmt0(Math.abs(C.remaining)).length > 6 ? ' long' : ''}" data-count="${Math.round(Math.abs(C.remaining))}">${money(Math.abs(C.remaining))}</b></span></div></section>`);
     parts.push(monthStrip(C, key));
   }
 
@@ -128,9 +128,9 @@ const vaultTotal = S => (S.locks || []).reduce((a, l) => a + l.amount, 0);
 const savedLeft = B => Math.max(0, B.saved - B.lockedToday - Math.max(0, B.spentToday - B.daily));
 /** Money moved to the vault this month (it counts as saved, not as spent). */
 const vaultMonth = (S, C) => (C.locks || []).reduce((a, l) => a + l.amount, 0);
-const ringSvg = left => `<svg class="ring" viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradient id="rg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--rc1)"/><stop offset="1" stop-color="var(--rc2)"/></linearGradient></defs>
+const ringSvg = left => `<svg class="ring" viewBox="0 0 120 120" aria-hidden="true">
   <circle class="ring-bg" cx="60" cy="60" r="${R}"></circle>
-  <circle class="ring-fg" cx="60" cy="60" r="${R}" stroke="url(#rg)" stroke-dasharray="${CIRC.toFixed(1)}" stroke-dashoffset="${(CIRC * (1 - left)).toFixed(1)}" data-off="${(CIRC * (1 - left)).toFixed(1)}"></circle></svg>`;
+  <circle class="ring-fg" cx="60" cy="60" r="${R}" stroke-dasharray="${CIRC.toFixed(1)}" stroke-dashoffset="${(CIRC * (1 - left)).toFixed(1)}" data-off="${(CIRC * (1 - left)).toFixed(1)}"></circle></svg>`;
 const buzz = ms => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch { } };
 
 /* ---------- the coin stack (Lottie animation, stored inside the app) ---------- */

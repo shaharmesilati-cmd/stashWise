@@ -37,9 +37,9 @@ function wireIcons(sh) {
 export function openAccounts() {
   const cur = vault.currentAccount();
   openSheet('חשבונות', `<div class="acc-list">${list.map(a => `<div class="acc-row${a.id === cur ? ' on' : ''}">
-      <button type="button" class="acc-pick" data-id="${a.id}" aria-label="${esc(a.name)}${a.sync ? ', משותף' : ''}"${a.id === cur ? ' aria-current="true"' : ''}><span class="acc-badge">${ic(a.icon)}</span>
+      <button type="button" class="acc-pick" data-id="${esc(a.id)}" aria-label="${esc(a.name)}${a.sync ? ', משותף' : ''}"${a.id === cur ? ' aria-current="true"' : ''}><span class="acc-badge">${ic(a.icon)}</span>
         <span class="acc-mid"><b>${esc(a.name)}</b>${a.sync ? `<small>${ic('share')}משותף</small>` : ''}</span>${a.id === cur ? ic('check') : ''}</button>
-      <button type="button" class="icon-btn" data-edit="${a.id}" aria-label="עריכת ${esc(a.name)}">${ic('pencil')}</button></div>`).join('')}</div>
+      <button type="button" class="icon-btn" data-edit="${esc(a.id)}" aria-label="עריכת ${esc(a.name)}">${ic('pencil')}</button></div>`).join('')}</div>
     <button class="btn wide" id="acc-new" type="button">${ic('plus')}חשבון חדש</button>
     ${syncReady() ? `<button class="link-btn" id="acc-join" type="button">${ic('share')}הצטרפות לחשבון משותף</button>` : ''}`, (sh, close) => {
     sh.querySelectorAll('.acc-pick').forEach(b => b.onclick = () => { close(); if (b.dataset.id !== cur) go(b.dataset.id); });

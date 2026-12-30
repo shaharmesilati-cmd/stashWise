@@ -1161,3 +1161,18 @@ console.log('v1.2 tests passed');
   assert.equal(del.tx.length, 0, 'an upload deleted on this phone is deleted on the shared account too');
   console.log('v3.15 uploads tests passed');
 }
+
+// ---- ids from a backup or a shared account cannot carry HTML; links between rows survive ----
+{
+  const { normalizeSettings, normalizeTx, defaultSettings } = await import('../js/store.js');
+  const bad = '"><meta http-equiv=refresh content="0;url=//x.y">';
+  const N = normalizeSettings({ fixed: [{ id: bad, amount: 1 }], goals: [{ id: bad }], categories: [{ id: bad, name: 'x' }], rules: { shop: bad } });
+  for (const id of [N.fixed[0].id, N.goals[0].id, N.categories[0].id, N.rules.shop]) assert.ok(!/[<>"'&=\s]/.test(id), 'no HTML in an id');
+  const t = normalizeTx({ date: '2026-12-01', amount: 5, category: bad, fixedId: bad });
+  assert.equal(t.fixedId, N.fixed[0].id); assert.ok(N.categories[0].id.startsWith(t.category), 'the row still points to its category');
+  assert.deepEqual(normalizeSettings(defaultSettings()).categories.map(c => c.id), defaultSettings().categories.map(c => c.id), 'normal ids do not change');
+  assert.equal(normalizeSettings({ goals: [{ id: 'a1b2c3d4e5f60718' }] }).goals[0].id, 'a1b2c3d4e5f60718');
+  assert.equal(normalizeTx({ date: ['2026-12-01'], amount: 5 }), null, 'a date that is not text is rejected, not a crash');
+  assert.equal(normalizeTx({ date: '2026-12-01', amount: 5 }).fixedId, null);
+  console.log('safe ids tests passed');
+}

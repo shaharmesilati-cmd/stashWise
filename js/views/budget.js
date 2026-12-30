@@ -66,10 +66,10 @@ export function render(el) {
 
   <section class="card"><div class="card-h"><h2>${ic('lock')} הוצאות קבועות</h2></div>
     <div class="elist">${S.fixed.filter(f => !f.until).map(f => `<div class="erow fx">
-      <div class="field"><label for="fx-n-${f.id}">שם</label><input id="fx-n-${f.id}" type="text" data-fx="${f.id}" data-k="name" value="${esc(f.name)}" placeholder="שכר דירה"></div>
-      <div class="field"><label for="fx-a-${f.id}">סכום</label><input id="fx-a-${f.id}" type="number" inputmode="decimal" data-fx="${f.id}" data-k="amount" value="${f.amount || ''}"></div>
-      <div class="field kw"><label for="fx-k-${f.id}">מילה לזיהוי</label><input id="fx-k-${f.id}" type="text" data-fx="${f.id}" data-k="keyword" value="${esc(f.keyword)}" placeholder="לא חובה, למשל: נטפליקס"></div>
-      <button class="icon-btn del" data-del-fx="${f.id}" aria-label="מחיקת ${esc(f.name || 'הוצאה')}" type="button">${ic('trash')}</button></div>`).join('') || `<p class="muted">עוד אין הוצאות קבועות.</p>`}</div>
+      <div class="field"><label for="fx-n-${esc(f.id)}">שם</label><input id="fx-n-${esc(f.id)}" type="text" data-fx="${esc(f.id)}" data-k="name" value="${esc(f.name)}" placeholder="שכר דירה"></div>
+      <div class="field"><label for="fx-a-${esc(f.id)}">סכום</label><input id="fx-a-${esc(f.id)}" type="number" inputmode="decimal" data-fx="${esc(f.id)}" data-k="amount" value="${f.amount || ''}"></div>
+      <div class="field kw"><label for="fx-k-${esc(f.id)}">מילה לזיהוי</label><input id="fx-k-${esc(f.id)}" type="text" data-fx="${esc(f.id)}" data-k="keyword" value="${esc(f.keyword)}" placeholder="לא חובה, למשל: נטפליקס"></div>
+      <button class="icon-btn del" data-del-fx="${esc(f.id)}" aria-label="מחיקת ${esc(f.name || 'הוצאה')}" type="button">${ic('trash')}</button></div>`).join('') || `<p class="muted">עוד אין הוצאות קבועות.</p>`}</div>
     <button class="btn small" id="fx-add" type="button">${ic('plus')}הוצאה קבועה</button></section>
 
   <section class="card"><div class="card-h"><h2>${ic('piggy')} חיסכון</h2>
@@ -77,22 +77,22 @@ export function render(el) {
     <div class="field"><label for="sv-v">${S.savings.mode === 'percent' ? 'אחוז מההכנסה לחיסכון' : 'סכום לחיסכון בכל חודש (₪)'}</label><input id="sv-v" type="number" inputmode="decimal" value="${S.savings.value || ''}"></div>
     <p id="sv-line" class="sv-line">${savingsLine()}</p>
     <div class="elist">${S.goals.map(g => { const p = g.target ? Math.min(100, g.saved / g.target * 100) : 0; const months = g.monthly && g.target > g.saved ? Math.ceil((g.target - g.saved) / g.monthly) : 0; return `<div class="goal">
-      <div class="erow"><div class="field"><label for="g-n-${g.id}">יעד</label><input id="g-n-${g.id}" type="text" data-g="${g.id}" data-k="name" value="${esc(g.name)}" placeholder="קרן חירום"></div>
-        <div class="field"><label for="g-t-${g.id}">סכום היעד</label><input id="g-t-${g.id}" type="number" inputmode="decimal" data-g="${g.id}" data-k="target" value="${g.target || ''}"></div>
-        <button class="icon-btn del" data-del-g="${g.id}" aria-label="מחיקת היעד" type="button">${ic('trash')}</button></div>
-      <div class="row2"><div class="field"><label for="g-m-${g.id}">הפרשה בחודש</label><input id="g-m-${g.id}" type="number" inputmode="decimal" data-g="${g.id}" data-k="monthly" value="${g.monthly || ''}"></div>
-        <div class="field"><label for="g-s-${g.id}">נצבר עד היום</label><input id="g-s-${g.id}" type="number" inputmode="decimal" data-g="${g.id}" data-k="saved" value="${g.saved || ''}"></div></div>
+      <div class="erow"><div class="field"><label for="g-n-${esc(g.id)}">יעד</label><input id="g-n-${esc(g.id)}" type="text" data-g="${esc(g.id)}" data-k="name" value="${esc(g.name)}" placeholder="קרן חירום"></div>
+        <div class="field"><label for="g-t-${esc(g.id)}">סכום היעד</label><input id="g-t-${esc(g.id)}" type="number" inputmode="decimal" data-g="${esc(g.id)}" data-k="target" value="${g.target || ''}"></div>
+        <button class="icon-btn del" data-del-g="${esc(g.id)}" aria-label="מחיקת היעד" type="button">${ic('trash')}</button></div>
+      <div class="row2"><div class="field"><label for="g-m-${esc(g.id)}">הפרשה בחודש</label><input id="g-m-${esc(g.id)}" type="number" inputmode="decimal" data-g="${esc(g.id)}" data-k="monthly" value="${g.monthly || ''}"></div>
+        <div class="field"><label for="g-s-${esc(g.id)}">נצבר עד היום</label><input id="g-s-${esc(g.id)}" type="number" inputmode="decimal" data-g="${esc(g.id)}" data-k="saved" value="${g.saved || ''}"></div></div>
       <div class="gold-bar"><i style="width:${p.toFixed(1)}%"></i></div>
       <div class="goal-foot"><span class="muted">${Math.round(p)}% מהיעד${months ? ` · עוד כ-${months} חודשים` : ''}</span>
-        <button class="btn small" data-dep="${g.id}" type="button" ${g.monthly ? '' : 'disabled'}>${ic('piggy')}הפקדתי ₪${fmt0(g.monthly)}</button></div></div>`; }).join('')}</div>
+        <button class="btn small" data-dep="${esc(g.id)}" type="button" ${g.monthly ? '' : 'disabled'}>${ic('piggy')}הפקדתי ₪${fmt0(g.monthly)}</button></div></div>`; }).join('')}</div>
     <button class="btn small" id="g-add" type="button">${ic('target')}יעד חיסכון</button></section>
 
   <section class="card"><div class="card-h"><h2>${ic('sliders')} הקטגוריות שלי</h2></div>
     ${(() => {
       const row = c => { const sp = SPENT.byCat[c.id] || 0; return `<div class="crow nob">${catIcon(c)}
-      <div class="crow-n"><input type="text" id="c-n-${c.id}" data-c="${c.id}" data-k="name" value="${esc(c.name)}" aria-label="שם הקטגוריה">
+      <div class="crow-n"><input type="text" id="c-n-${esc(c.id)}" data-c="${esc(c.id)}" data-k="name" value="${esc(c.name)}" aria-label="שם הקטגוריה">
         ${sp ? `<small>${money(sp)}</small>` : ''}</div>
-      ${c.id === 'other' ? '<span></span>' : `<button class="icon-btn del" data-del-c="${c.id}" aria-label="מחיקת ${esc(c.name)}" type="button">${ic('trash')}</button>`}</div>`; };
+      ${c.id === 'other' ? '<span></span>' : `<button class="icon-btn del" data-del-c="${esc(c.id)}" aria-label="מחיקת ${esc(c.name)}" type="button">${ic('trash')}</button>`}</div>`; };
       const all = S.categories.filter(c => c.id !== 'refund').slice().sort((a, b) => (SPENT.byCat[b.id] || 0) - (SPENT.byCat[a.id] || 0));
       const used = all.filter(c => SPENT.byCat[c.id] > 0), rest = all.filter(c => !used.includes(c));
       if (!used.length || rest.length < 3) return `<div class="elist">${all.map(row).join('')}</div>`;

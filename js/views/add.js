@@ -45,30 +45,32 @@ export function render(el) {
   el.innerHTML = `
     <div class="add-month${k0 === nowKey() ? '' : ' past'}">${ic('calendar')}<label for="add-k" class="sr">מוסיפים לחודש</label>
       <select id="add-k">${months.map(k => `<option value="${k}" ${k === k0 ? 'selected' : ''}>${k === nowKey() ? 'החודש · ' : ''}${monthName(k)}</option>`).join('')}</select></div>
-    <label class="option drop" id="shots-drop" role="button" tabindex="0" for="shots-in">
-      <span class="opt-ic" style="--c:#14967C">${ic('images')}</span>
+    <label class="option drop lead" id="shots-drop" role="button" tabindex="0" for="shots-in">
+      <span class="opt-ic">${ic('images')}</span>
       <span class="opt-t"><b>צילומי מסך מהאשראי</b><small>אחד או כמה יחד</small></span>
       <span class="badge">הכי קל</span>
       <input id="shots-in" type="file" accept="image/*" multiple hidden>
     </label>
+    <div class="opt-group">
     <button class="option" id="opt-slip" type="button">
-      <span class="opt-ic" style="--c:#F6B829">${ic('hand-coins')}</span>
+      <span class="opt-ic">${ic('hand-coins')}</span>
       <span class="opt-t"><b>תלוש משכורת</b><small>צילום של התלוש</small></span>
       ${ic('caret-left', 'go')}</button>
     <label class="option" role="button" tabindex="0" for="file-in">
-      <span class="opt-ic" style="--c:#5B8DEF">${ic('file-xls')}</span>
+      <span class="opt-ic">${ic('file-xls')}</span>
       <span class="opt-t"><b>קובץ מישראכרט או מהבנק</b><small>אקסל או PDF</small></span>
       ${ic('caret-left', 'go')}
       <input id="file-in" type="file" multiple accept=".xlsx,.xls,.csv,.html,.pdf,application/pdf,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" hidden>
     </label>
     <button class="option" id="opt-paste" type="button">
-      <span class="opt-ic" style="--c:#9C7FE3">${ic('copy')}</span>
+      <span class="opt-ic">${ic('copy')}</span>
       <span class="opt-t"><b>הדבקת טקסט</b><small>טקסט שהעתקת</small></span>
       ${ic('caret-left', 'go')}</button>
     <button class="option" id="opt-manual" type="button">
-      <span class="opt-ic" style="--c:#F2865E">${ic('note')}</span>
+      <span class="opt-ic">${ic('note')}</span>
       <span class="opt-t"><b>הוספה ידנית</b><small>מזומן או כל דבר אחר</small></span>
       ${ic('caret-left', 'go')}</button>
+    </div>
     <div id="add-status"></div>
     <p class="hint center">${ic('shield')} נקרא רק בטלפון, ולא נשמר</p>
     <details class="card help"><summary>${ic('file-xls')} איך מורידים את הקובץ מישראכרט או מהבנק?</summary>
